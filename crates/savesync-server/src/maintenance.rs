@@ -106,7 +106,7 @@ pub fn backup_database(db: &Db, dir: &Path, keep: usize, last_changes: Option<u6
     let _ = fs::remove_file(&tmp);
     db.call_blocking(|conn| conn.execute("VACUUM INTO ?1", [tmp.to_string_lossy()]))
         .map_err(io::Error::other)?;
-    fs::File::open(&tmp)?.sync_all()?;
+    fs::OpenOptions::new().write(true).open(&tmp)?.sync_all()?;
     fs::rename(&tmp, &target)?;
     sync_dir(dir)?;
     let mut copies: Vec<PathBuf> = fs::read_dir(dir)?
