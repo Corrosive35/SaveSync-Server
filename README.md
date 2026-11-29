@@ -146,3 +146,6 @@ Lancer le serveur hors conteneur :
 ```bash
 SAVESYNC_DATA_DIR=./data SAVESYNC_ALLOW_UNMOUNTED=1 cargo run -p savesync-server
 ```
+
+Publier une version : poussez un tag `vX.Y.Z` égal à la version de `Cargo.toml`. L'image amd64 + arm64 est alors
+construite et publiée sur `ghcr.io/corrosive35/savesync-server` (`X.Y.Z`, `X.Y` et `latest`).
