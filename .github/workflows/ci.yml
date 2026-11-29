@@ -36,7 +36,29 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Tests
-        run: cargo test --workspace --locked
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --workspace --locked --no-fail-fast 2>&1 | tee test-output.txt
+
+      # Les journaux ne sont visibles que connecté : le détail des échecs passe par des annotations publiques.
+      - name: Détail des tests en échec
+        if: failure()
+        shell: bash
+        run: |
+          "$(command -v python3 || command -v python)" - <<'PY'
+          import re
+          text = open("test-output.txt", encoding="utf-8", errors="replace").read()
+          blocks = re.findall(r"---- (\S+) stdout ----\n(.*?)(?=\n---- |\nfailures:|\Z)", text, re.S)
+          def esc(s):
+              return s.replace("%", "%25").replace("\r", "").replace("\n", "%0A")
+          def prop(s):
+              return esc(s).replace(":", "%3A").replace(",", "%2C")
+          for name, body in blocks[:10]:
+              print(f"::error title={prop(name)}::{esc(chr(10).join(body.strip().splitlines()[:25]))}")
+          if not blocks:
+              print(f"::error title=cargo test::{esc(chr(10).join(text.splitlines()[-40:]))}")
+          PY
 
   docker:
     name: image Docker (amd64, arm64)
