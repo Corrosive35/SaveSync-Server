@@ -1,0 +1,127 @@
+use std::time::Instant;
+
+use axum::Router;
+use axum::extract::rejection::JsonRejection;
+use axum::extract::{DefaultBodyLimit, FromRequest, Request};
+use axum::http::StatusCode;
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{delete, get, post, put};
+use savesync_core::GameKey;
+use savesync_core::api::{ErrorCode, routes};
+use serde::de::DeserializeOwned;
+
+use crate::error::{ApiError, ApiResult};
+use crate::state::AppState;
+
+pub mod admin;
+pub mod blobs;
+pub mod devices;
+pub mod games;
+pub mod pairing;
+pub mod server;
+pub mod snapshots;
+pub mod web;
+
+pub const SNAPSHOT_BODY_LIMIT: usize = 64 * 1024 * 1024;
+pub const JSON_BODY_LIMIT: usize = 2 * 1024 * 1024;
+
+pub fn router(state: AppState) -> Router {
+    Router::new()
+        .route(routes::HEALTHZ, get(server::healthz))
+        .route(routes::INFO, get(server::info))
+        .route(routes::PAIR, post(pairing::create))
+        .route(routes::PAIR_STATUS, get(pairing::status))
+        .route(routes::PAIR_CONFIRM, post(pairing::confirm))
+        .route(routes::PAIRING_REQUESTS, get(pairing::list))
+        .route(routes::PAIRING_REQUEST_APPROVE, post(pairing::approve))
+        .route(routes::PAIRING_REQUEST_REJECT, post(pairing::reject))
+        .route(routes::DEVICES, get(devices::list))
+        .route(routes::DEVICE, delete(devices::revoke))
+        .route(routes::GAMES, get(games::list))
+        .route(routes::GAME, get(games::get_one).patch(games::update))
+        .route(routes::BLOBS_MISSING, post(blobs::missing))
+        .route(
+            routes::BLOB,
+            put(blobs::put_blob)
+                .get(blobs::get_blob)
+                .layer(DefaultBodyLimit::disable()),
+        )
+        .route(
+            routes::GAME_SNAPSHOTS,
+            get(snapshots::list)
+                .post(snapshots::create)
+                .layer(DefaultBodyLimit::max(SNAPSHOT_BODY_LIMIT)),
+        )
+        .route(routes::GAME_SNAPSHOT, get(snapshots::get_one).patch(snapshots::update))
+        .route(routes::GAME_SNAPSHOT_ZIP, get(snapshots::zip))
+        .route(admin::LOGIN, post(admin::login))
+        .route(admin::LOGOUT, post(admin::logout))
+        .route(admin::STATUS, get(admin::status))
+        .route(admin::SETTINGS, put(admin::update_settings))
+        .route(admin::GC, post(admin::run_gc))
+        .merge(web::routes())
+        .fallback(not_found)
+        .layer(DefaultBodyLimit::max(JSON_BODY_LIMIT))
+        .layer(middleware::from_fn(log_requests))
+        .with_state(state)
+}
+
+async fn not_found() -> ApiError {
+    ApiError::not_found("route inconnue")
+}
+
+async fn log_requests(request: Request, next: Next) -> Response {
+    let method = request.method().clone();
+    let path = request.uri().path().to_owned();
+    let started = Instant::now();
+    let response = next.run(request).await;
+    let status = response.status();
+    let elapsed = started.elapsed().as_millis();
+    if status.is_server_error() {
+        tracing::warn!("{method} {path} → {status} ({elapsed} ms)");
+    } else if status.is_client_error() || method != axum::http::Method::GET {
+        tracing::info!("{method} {path} → {status} ({elapsed} ms)");
+    } else {
+        tracing::debug!("{method} {path} → {status} ({elapsed} ms)");
+    }
+    response
+}
+
+pub struct ApiJson<T>(pub T);
+
+impl<S, T> FromRequest<S> for ApiJson<T>
+where
+    T: DeserializeOwned,
+    S: Send + Sync,
+{
+    type Rejection = ApiError;
+
+    async fn from_request(request: Request, state: &S) -> Result<Self, Self::Rejection> {
+        match axum::Json::<T>::from_request(request, state).await {
+            Ok(axum::Json(value)) => Ok(Self(value)),
+            Err(rejection) => Err(json_rejection(rejection)),
+        }
+    }
+}
+
+fn json_rejection(rejection: JsonRejection) -> ApiError {
+    if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE {
+        return ApiError::new(ErrorCode::PayloadTooLarge, "corps trop gros");
+    }
+    ApiError::bad_request(rejection.body_text())
+}
+
+pub fn parse_game_key(text: &str) -> ApiResult<GameKey> {
+    text.parse()
+        .map_err(|e: savesync_core::GameKeyError| ApiError::new(ErrorCode::InvalidGameKey, e.to_string()))
+}
+
+pub fn parse_id<T: std::str::FromStr>(text: &str, what: &str) -> ApiResult<T> {
+    text.parse()
+        .map_err(|_| ApiError::bad_request(format!("{what} illisible")))
+}
+
+pub fn json_response<T: serde::Serialize>(status: StatusCode, value: &T) -> Response {
+    (status, axum::Json(value)).into_response()
+}

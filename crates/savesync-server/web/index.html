@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SaveSync</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><img src="/icon.svg" alt="" width="28" height="28"> <span>SaveSync</span> <span id="server-name" class="muted"></span></div>
+    <button id="logout" class="link" hidden>Se déconnecter</button>
+  </header>
+
+  <main>
+    <section id="login" class="card narrow" hidden>
+      <h1>Administration du serveur</h1>
+      <form id="login-form">
+        <label for="key">Clé d'administration</label>
+        <input id="key" name="key" autocomplete="current-password" spellcheck="false" required placeholder="XXXXX-XXXXX-XXXXX-XXXXX">
+        <button type="submit" class="primary">Se connecter</button>
+        <p id="login-error" class="error" hidden></p>
+      </form>
+      <p class="muted small">La clé est écrite dans le journal du serveur à son premier démarrage (Unraid : icône du
+        conteneur, puis « Logs »). Elle y est réaffichée tant que personne ne s'est connecté.</p>
+    </section>
+
+    <div id="app" hidden>
+      <section id="requests-card" class="card attention" hidden>
+        <h2>Nouvel appareil à relier</h2>
+        <p class="muted">Vérifiez que le code est <strong>le même</strong> que celui affiché sur l'appareil avant
+          d'autoriser.</p>
+        <ul id="requests" class="list"></ul>
+      </section>
+
+      <section class="card">
+        <h2>État</h2>
+        <div id="status" class="stats"></div>
+        <div id="space" class="space" hidden>
+          <div class="bar"><div id="space-used"></div></div>
+          <p id="space-text" class="muted small"></p>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Jeux</h2>
+        <p id="games-empty" class="muted" hidden>Aucune sauvegarde pour l'instant. Installez SaveSync sur un PC ou un
+          Steam Deck et reliez-le à ce serveur.</p>
+        <ul id="games" class="list games"></ul>
+      </section>
+
+      <section class="card">
+        <h2>Appareils</h2>
+        <p id="devices-empty" class="muted" hidden>Aucun appareil relié. Lancez SaveSync sur l'appareil : sa demande
+          apparaîtra ici.</p>
+        <ul id="devices" class="list"></ul>
+      </section>
+
+      <section class="card">
+        <h2>Réglages</h2>
+        <form id="settings-form" class="inline">
+          <label for="keep-last">Nombre de versions à garder par jeu</label>
+          <input id="keep-last" type="number" min="1" max="1000" required>
+          <button type="submit">Enregistrer</button>
+        </form>
+        <p class="muted small">La version actuelle de chaque jeu et les versions épinglées sont toujours gardées.</p>
+        <p id="settings-message" class="small" hidden></p>
+      </section>
+
+      <details class="card">
+        <summary>Avancé</summary>
+        <dl id="advanced" class="advanced"></dl>
+      </details>
+    </div>
+  </main>
+  <div id="toast" class="toast" hidden></div>
+</body>
+</html>

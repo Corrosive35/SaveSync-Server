@@ -1,0 +1,15 @@
+/target/
+**/*.rs.bk
+*.pdb
+
+/data/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.db
+
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db

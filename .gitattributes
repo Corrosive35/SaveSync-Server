@@ -1,0 +1,4 @@
+# LF partout, même sur les runners Windows : rustfmt.toml impose newline_style = "Unix".
+* text=auto eol=lf
+*.png binary
+*.ico binary

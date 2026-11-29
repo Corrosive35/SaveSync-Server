@@ -1,0 +1,17 @@
+# Copiez ce fichier en docker-compose.yml, adaptez les chemins, puis :
+#   docker compose up -d --build
+
+services:
+  savesync:
+    build: .
+    image: savesync-server:local
+    container_name: savesync
+    restart: unless-stopped
+    # Le réseau bridge de Docker bloque l'annonce mDNS (découverte automatique par l'app).
+    network_mode: host
+    user: "99:100"
+    environment:
+      SAVESYNC_DB_PATH: /db/savesync.sqlite
+    volumes:
+      - /mnt/user/savesync:/data
+      - /mnt/cache/appdata/savesync:/db

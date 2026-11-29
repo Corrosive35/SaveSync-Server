@@ -1,0 +1,36 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>SaveSync-Server</Name>
+  <Repository>ghcr.io/corrosive35/savesync-server:latest</Repository>
+  <Registry>https://github.com/Corrosive35/SaveSync-Server/pkgs/container/savesync-server</Registry>
+  <Network>host</Network>
+  <MyIP/>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/Corrosive35/SaveSync-Server/issues</Support>
+  <Project>https://github.com/Corrosive35/SaveSync-Server</Project>
+  <Overview>Serveur de SaveSync : sauvegarde automatiquement les saves de vos jeux PC (Steam et non-Steam) envoyées par l'app SaveSync, garde leurs versions et remet tout en place sur une nouvelle installation.&#xD;
+&#xD;
+Réseau : laissez « host » (ou choisissez « Custom : br0 » avec une adresse IP fixe) pour que l'app trouve le serveur toute seule. Le réseau « bridge » bloque cette découverte : il faudra alors saisir l'adresse dans l'app.&#xD;
+&#xD;
+Premier démarrage : ouvrez le journal du conteneur (Logs) pour lire la clé d'administration, puis l'interface web. Le navigateur avertit que le certificat est auto-signé : c'est normal.</Overview>
+  <Category>Backup: Tools:</Category>
+  <WebUI>https://[IP]:[PORT:7420]/</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/Corrosive35/SaveSync-Server/main/unraid/savesync-server.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/Corrosive35/SaveSync-Server/main/unraid/savesync.png</Icon>
+  <ExtraParams>--user 99:100</ExtraParams>
+  <PostArgs/>
+  <CPUset/>
+  <DonateText/>
+  <DonateLink/>
+  <Requires/>
+  <Config Name="Sauvegardes" Target="/data" Default="/mnt/user/savesync" Mode="rw" Description="Dossier des sauvegardes (contenu des saves, certificat, copies quotidiennes de la base). Un partage de l'array convient." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/savesync</Config>
+  <Config Name="Base de données" Target="/db" Default="/mnt/cache/appdata/savesync" Mode="rw" Description="Dossier de la base SQLite : sur le cache (ou un autre pool), avec un chemin /mnt/cache/… ou /mnt/&lt;pool&gt;/…, jamais /mnt/user/… (SQLite y est peu fiable)." Type="Path" Display="always" Required="true" Mask="false">/mnt/cache/appdata/savesync</Config>
+  <Config Name="Port HTTPS" Target="SAVESYNC_PORT" Default="7420" Mode="" Description="Port de l'interface web et de l'app. En réseau host ou br0, c'est directement le port du serveur." Type="Variable" Display="always" Required="true" Mask="false">7420</Config>
+  <Config Name="Nom du serveur" Target="SAVESYNC_SERVER_NAME" Default="" Mode="" Description="Nom affiché par l'app (vide : nom de la machine, « Tower » en réseau host)." Type="Variable" Display="always" Required="false" Mask="false"/>
+  <Config Name="Fichier de la base" Target="SAVESYNC_DB_PATH" Default="/db/savesync.sqlite" Mode="" Description="Ne pas modifier, sauf pour ranger la base ailleurs que dans le volume « Base de données »." Type="Variable" Display="advanced" Required="true" Mask="false">/db/savesync.sqlite</Config>
+  <Config Name="Clé d'administration" Target="SAVESYNC_ADMIN_KEY" Default="" Mode="" Description="Facultatif : impose la clé de l'interface web (12 caractères au moins). Vide : une clé est créée et écrite dans le journal au premier démarrage." Type="Variable" Display="advanced" Required="false" Mask="true"/>
+  <Config Name="Adresse annoncée" Target="SAVESYNC_ADVERTISE_URL" Default="" Mode="" Description="Facultatif : adresse donnée aux appareils par la découverte automatique (ex. https://192.168.1.20:7420), si celle détectée ne convient pas." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="Découverte automatique" Target="SAVESYNC_MDNS" Default="true" Mode="" Description="Annonce du serveur sur le réseau local (true/false)." Type="Variable" Display="advanced" Required="false" Mask="false">true</Config>
+  <Config Name="Espace libre minimal (Mo)" Target="SAVESYNC_MIN_FREE_MB" Default="1024" Mode="" Description="En dessous, le serveur refuse les nouveaux envois (l'app réessaiera plus tard)." Type="Variable" Display="advanced" Required="false" Mask="false">1024</Config>
+  <Config Name="Journal" Target="SAVESYNC_LOG" Default="info" Mode="" Description="Niveau de détail du journal : warn, info ou debug." Type="Variable" Display="advanced" Required="false" Mask="false">info</Config>
+</Container>
