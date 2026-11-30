@@ -6,9 +6,8 @@ Serveur auto-hébergé de **SaveSync**. Il reçoit les sauvegardes de jeux envoy
 [SaveSync](https://github.com/Corrosive35/SaveSync), en garde les versions et les restitue sur une nouvelle
 installation. Il fonctionne dans un conteneur Docker (amd64 et arm64), avec Unraid comme cible principale.
 
-> **État : version 0.1 en développement.** Le serveur est fonctionnel et testé, mais l'image Docker n'est pas encore
-> publiée sur un registre : en attendant, construisez-la vous-même (voir [Construire l'image](#construire-limage)).
-> L'app SaveSync, elle, ne sait pas encore se relier au serveur ni lui envoyer de sauvegardes.
+> **État : version 0.1.0, première version publiée, à l'essai.** Image : `ghcr.io/corrosive35/savesync-server`
+> (amd64, arm64). L'app [SaveSync](https://github.com/Corrosive35/SaveSync) 0.1.0 s'y relie, sauvegarde et restaure.
 
 ## Fonctionnalités
 
@@ -43,7 +42,7 @@ Copiez [`docker-compose.example.yml`](docker-compose.example.yml) en `docker-com
 volumes, puis :
 
 ```bash
-docker compose up -d --build
+docker compose up -d
 docker compose logs savesync
 ```
 

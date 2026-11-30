@@ -1,10 +1,9 @@
 # Copiez ce fichier en docker-compose.yml, adaptez les chemins, puis :
-#   docker compose up -d --build
+#   docker compose up -d
 
 services:
   savesync:
-    build: .
-    image: savesync-server:local
+    image: ghcr.io/corrosive35/savesync-server:latest
     container_name: savesync
     restart: unless-stopped
     # Le réseau bridge de Docker bloque l'annonce mDNS (découverte automatique par l'app).

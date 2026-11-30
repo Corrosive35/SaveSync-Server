@@ -6,9 +6,8 @@ Self-hosted server for **SaveSync**. It receives the game saves sent by the
 [SaveSync](https://github.com/Corrosive35/SaveSync) app, keeps their versions and restores them on a fresh install.
 It runs in a Docker container (amd64 and arm64), with Unraid as the main target.
 
-> **Status: version 0.1 in development.** The server works and is tested, but the Docker image is not published to a
-> registry yet: build it yourself for now (see [Building the image](#building-the-image)). The SaveSync app cannot link
-> to the server or send saves to it yet.
+> **Status: version 0.1.0, first published release, being tried out.** Image: `ghcr.io/corrosive35/savesync-server`
+> (amd64, arm64). The [SaveSync](https://github.com/Corrosive35/SaveSync) 0.1.0 app links to it, backs up and restores.
 
 ## Features
 
@@ -43,7 +42,7 @@ Copy [`docker-compose.example.yml`](docker-compose.example.yml) to `docker-compo
 then:
 
 ```bash
-docker compose up -d --build
+docker compose up -d
 docker compose logs savesync
 ```
 
