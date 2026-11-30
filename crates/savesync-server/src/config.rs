@@ -75,6 +75,8 @@ pub struct Config {
     pub default_keep_last: u32,
     pub zstd_level: i32,
     pub db_backups_kept: usize,
+    /// `/metrics` n'existe que si ce jeton est défini.
+    pub metrics_token: Option<String>,
 }
 
 #[derive(Debug, Error)]
@@ -104,6 +106,7 @@ impl Config {
             default_keep_last: DEFAULT_KEEP_LAST,
             zstd_level: 3,
             db_backups_kept: 7,
+            metrics_token: None,
         }
     }
 
@@ -170,6 +173,15 @@ impl Config {
             ));
         }
         config.default_keep_last = parse_or(&get, "SAVESYNC_KEEP_LAST", DEFAULT_KEEP_LAST)?.max(1);
+        config.metrics_token = get("SAVESYNC_METRICS_TOKEN").map(|token| token.trim().to_owned());
+        if let Some(token) = &config.metrics_token
+            && token.chars().count() < 16
+        {
+            return Err(ConfigError::Invalid(
+                "SAVESYNC_METRICS_TOKEN",
+                "(16 caractères au moins)".into(),
+            ));
+        }
         Ok(config)
     }
 
@@ -188,6 +200,10 @@ impl Config {
 
     pub fn backups_dir(&self) -> PathBuf {
         self.data_dir.join("backups")
+    }
+
+    pub fn quarantine_dir(&self) -> PathBuf {
+        self.data_dir.join("quarantine")
     }
 
     pub fn db_outside_data(&self) -> bool {
@@ -290,6 +306,9 @@ mod tests {
         assert!(Config::from_lookup(lookup(&[("SAVESYNC_PORT", "x")])).is_err());
         assert!(Config::from_lookup(lookup(&[("SAVESYNC_ADMIN_KEY", "court")])).is_err());
         assert!(Config::from_lookup(lookup(&[("SAVESYNC_TLS_CERT", "/c.pem")])).is_err());
+        assert!(Config::from_lookup(lookup(&[("SAVESYNC_METRICS_TOKEN", "court")])).is_err());
+        let metrics = Config::from_lookup(lookup(&[("SAVESYNC_METRICS_TOKEN", " jeton-de-supervision-123 ")])).unwrap();
+        assert_eq!(metrics.metrics_token.as_deref(), Some("jeton-de-supervision-123"));
     }
 
     #[test]

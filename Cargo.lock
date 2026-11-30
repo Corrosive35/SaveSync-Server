@@ -1372,6 +1372,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+ "webpki-root-certs",
  "zip",
  "zstd",
 ]

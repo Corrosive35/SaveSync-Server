@@ -8,9 +8,10 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::Response;
 use bytes::Bytes;
 use savesync_core::api::{
-    CreateSnapshotRequest, ErrorCode, ListSnapshotsQuery, MAX_SNAPSHOTS_PAGE, SnapshotDetail, SnapshotList,
-    SnapshotSummary, UpdateSnapshotRequest,
+    CreateSnapshotRequest, ErrorCode, ListSnapshotsQuery, MAX_SNAPSHOTS_PAGE, ServerEvent, SnapshotDetail,
+    SnapshotList, SnapshotSummary, UpdateSnapshotRequest,
 };
+use savesync_core::diff::{DiffQuery, SnapshotDiff, diff_entries};
 use savesync_core::ids::SnapshotId;
 use savesync_core::snapshot::SnapshotManifest;
 use savesync_core::time::UnixMillis;
@@ -21,11 +22,13 @@ use zip::write::SimpleFileOptions;
 
 use super::blobs::read_blob;
 use super::{ApiJson, json_response, parse_game_key, parse_id};
+use crate::audit;
 use crate::auth::{DeviceOnly, Principal};
 use crate::blobs::BlobStore;
 use crate::error::{ApiError, ApiResult};
+use crate::notify;
 use crate::repo::{self, GameRow};
-use crate::state::AppState;
+use crate::state::{AppState, Counters};
 
 pub async fn list(
     State(state): State<AppState>,
@@ -83,11 +86,52 @@ pub async fn create(
     // Le ménage ne doit pas supprimer un blob entre la vérification « tous présents » et la fin du commit.
     let _gate = state.blob_gate.read().await;
     let blobs = state.blobs.clone();
-    let response = state
+    let committed = state
         .db
         .call(move |conn| repo::commit_snapshot(conn, &blobs, device.user_id, device.id, &key, request))
         .await?;
-    Ok(json_response(StatusCode::CREATED, &response))
+    drop(_gate);
+    announce_commit(&state, &committed);
+    Ok(json_response(StatusCode::CREATED, &committed.response))
+}
+
+fn announce_commit(state: &AppState, committed: &repo::Committed) {
+    let response = &committed.response;
+    let game = response.snapshot.game.clone();
+    Counters::add(&state.counters.snapshots_created, 1);
+    state.events.publish(ServerEvent::SnapshotCreated {
+        snapshot: response.snapshot.clone(),
+    });
+    if committed.head_changed {
+        state.events.publish(ServerEvent::HeadChanged {
+            game: game.clone(),
+            head: Some(response.head),
+        });
+    }
+    if committed.review_changed {
+        state.events.publish(ServerEvent::NeedsReview {
+            game: game.clone(),
+            needs_review: response.needs_review,
+        });
+    }
+    if committed.conflict {
+        Counters::add(&state.counters.conflicts, 1);
+        let device = response.snapshot.device_name.as_deref().unwrap_or("un appareil");
+        notify::send(
+            state,
+            notify::Event::Conflict,
+            &game.to_string(),
+            notify::Message {
+                title: format!("SaveSync : « {} » à vérifier", committed.game_name),
+                body: format!(
+                    "Deux parties différentes de « {} ». Celle de {device} est devenue la version actuelle ; \
+                     l'autre est gardée dans les versions. Ouvrez SaveSync pour comparer.",
+                    committed.game_name
+                ),
+                urgent: false,
+            },
+        );
+    }
 }
 
 async fn find_snapshot(
@@ -109,8 +153,11 @@ async fn find_snapshot(
         .await
 }
 
-async fn load_manifest(state: &AppState, hash: Sha256) -> ApiResult<(SnapshotManifest, Vec<u8>)> {
+pub(crate) async fn load_manifest(state: &AppState, hash: Sha256) -> ApiResult<(SnapshotManifest, Vec<u8>)> {
     let bytes = read_blob(&state.blobs, hash).await?;
+    if Sha256::digest(&bytes) != hash {
+        return Err(ApiError::internal("manifeste", format!("blob {hash} abîmé")));
+    }
     let manifest = SnapshotManifest::from_canonical_json(&bytes)
         .map_err(|e| ApiError::internal(&format!("manifeste {hash} illisible"), e))?;
     Ok((manifest, bytes))
@@ -137,11 +184,59 @@ pub async fn update(
     let summary = state
         .db
         .call(move |conn| {
-            let game = repo::require_game(conn, principal.user_id(), &key)?;
-            repo::update_snapshot(conn, &game, &id, &update)
+            let tx = repo::immediate(conn)?;
+            let game = repo::require_game(&tx, principal.user_id(), &key)?;
+            let before = repo::snapshot_summary(&tx, &game, &id)?;
+            let summary = repo::update_snapshot(&tx, &game, &id, principal, &update)?;
+            if before.is_some_and(|b| b.pinned) && !summary.pinned {
+                let target = format!("{} n° {}", game.name, summary.seq);
+                audit::record(&tx, principal.into(), "snapshot_unpinned", Some(&target), None)?;
+            }
+            tx.commit()?;
+            Ok(summary)
         })
         .await?;
     Ok(Json(summary))
+}
+
+pub async fn diff(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path((key, snapshot_id)): Path<(String, String)>,
+    query: Result<Query<DiffQuery>, QueryRejection>,
+) -> ApiResult<Json<SnapshotDiff>> {
+    let Query(query) = query.map_err(|e| ApiError::bad_request(e.body_text()))?;
+    let (game, target) = find_snapshot(&state, principal, &key, &snapshot_id).await?;
+    let base = match query.base {
+        Some(id) => Some(
+            state
+                .db
+                .call(move |conn| {
+                    repo::snapshot_summary(conn, &game, &id)?
+                        .ok_or_else(|| ApiError::not_found("version de comparaison inconnue"))
+                })
+                .await?,
+        ),
+        None => {
+            let seq = target.seq;
+            state
+                .db
+                .call(move |conn| Ok(repo::list_snapshots(conn, &game, 1, Some(seq))?.into_iter().next()))
+                .await?
+        }
+    };
+    let (target_manifest, _) = load_manifest(&state, target.manifest_sha256).await?;
+    let base_entries = match &base {
+        Some(base) => load_manifest(&state, base.manifest_sha256).await?.0.entries,
+        None => Vec::new(),
+    };
+    let (changes, unchanged) = diff_entries(&base_entries, &target_manifest.entries);
+    Ok(Json(SnapshotDiff {
+        base: base.map(|b| b.id),
+        target: target.id,
+        changes,
+        unchanged,
+    }))
 }
 
 pub async fn zip(
@@ -175,7 +270,7 @@ pub async fn zip(
 
 const CHUNK: usize = 64 * 1024;
 
-fn ascii_file_name(text: &str) -> String {
+pub(crate) fn ascii_file_name(text: &str) -> String {
     text.chars()
         .map(|c| {
             if c.is_ascii_alphanumeric() || c == '-' || c == '.' {
@@ -227,7 +322,7 @@ fn write_zip(
 }
 
 /// Avant 1980 ou illisible : 1980-01-01, minimum du format ZIP.
-fn zip_time(time: UnixMillis) -> zip::DateTime {
+pub(crate) fn zip_time(time: UnixMillis) -> zip::DateTime {
     let seconds = time.0.div_euclid(1000);
     let days = seconds.div_euclid(86_400);
     let in_day = seconds.rem_euclid(86_400);
@@ -273,12 +368,19 @@ impl<R: Read> Read for HashingReader<R> {
     }
 }
 
-struct ChannelWriter {
+pub(crate) struct ChannelWriter {
     sender: mpsc::Sender<io::Result<Bytes>>,
     buffer: Vec<u8>,
 }
 
 impl ChannelWriter {
+    pub(crate) fn new(sender: mpsc::Sender<io::Result<Bytes>>) -> Self {
+        Self {
+            sender,
+            buffer: Vec::with_capacity(CHUNK),
+        }
+    }
+
     fn send_buffer(&mut self) -> io::Result<()> {
         if self.buffer.is_empty() {
             return Ok(());

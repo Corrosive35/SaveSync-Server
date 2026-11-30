@@ -5,12 +5,14 @@ use axum::response::Response;
 use rusqlite::{Connection, OptionalExtension, params};
 use savesync_core::api::{
     self, ErrorCode, PairConfirmRequest, PairRequest, PairResponse, PairStatus, PairingRequestInfo, PairingRequestList,
+    ServerEvent,
 };
 use savesync_core::ids::{DeviceId, PairingRequestId};
 use savesync_core::pairing::{DeviceToken, PairingNonce, VerificationCode};
 use savesync_core::time::UnixMillis;
 
 use super::{ApiJson, json_response, parse_id};
+use crate::audit;
 use crate::auth::Principal;
 use crate::error::{ApiError, ApiResult};
 use crate::repo::{self, clean_display_name, enum_to_text, immediate};
@@ -28,7 +30,7 @@ pub async fn create(
     if !state.pair_limiter.check(peer.ip()) {
         return Err(ApiError::new(
             ErrorCode::RateLimited,
-            "trop de demandes d'appairage, réessaie plus tard",
+            "trop de demandes d'appairage, réessayez plus tard",
         ));
     }
     let device_name =
@@ -134,7 +136,7 @@ pub async fn confirm(
 ) -> ApiResult<Json<PairStatus>> {
     let id: PairingRequestId = parse_id(&request_id, "identifiant de demande")?;
     let fingerprint = state.fingerprint;
-    let status = state
+    let (status, info) = state
         .db
         .call(move |conn| {
             let tx = immediate(conn)?;
@@ -172,13 +174,44 @@ pub async fn confirm(
                  WHERE id = ?3",
                 params![request.client_nonce.to_string(), code.to_string(), id.to_string()],
             )?;
+            let info = pending_info(&tx, &id)?;
             tx.commit()?;
-            Ok(PairStatus::Pending {
-                expires_at_ms: UnixMillis(row.expires_at_ms),
-            })
+            Ok((
+                PairStatus::Pending {
+                    expires_at_ms: UnixMillis(row.expires_at_ms),
+                },
+                info,
+            ))
         })
         .await?;
+    if let Some(request) = info {
+        state.events.publish(ServerEvent::PairingRequested { request });
+    }
     Ok(Json(status))
+}
+
+fn info_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<PairingRequestInfo> {
+    let platform: String = row.get(2)?;
+    Ok(PairingRequestInfo {
+        id: repo::parse_col(row, 0)?,
+        device_name: row.get(1)?,
+        platform: repo::enum_from_text(&platform)?,
+        app_version: row.get(3)?,
+        verification_code: repo::parse_col(row, 4)?,
+        created_at_ms: UnixMillis(row.get(5)?),
+        expires_at_ms: UnixMillis(row.get(6)?),
+    })
+}
+
+const INFO_COLUMNS: &str = "id, device_name, platform, app_version, verification_code, created_at_ms, expires_at_ms";
+
+fn pending_info(conn: &Connection, id: &PairingRequestId) -> rusqlite::Result<Option<PairingRequestInfo>> {
+    conn.query_row(
+        &format!("SELECT {INFO_COLUMNS} FROM pairing_requests WHERE id = ?1 AND status = 'pending'"),
+        [id.to_string()],
+        info_from_row,
+    )
+    .optional()
 }
 
 pub async fn status(State(state): State<AppState>, Path(request_id): Path<String>) -> ApiResult<Json<PairStatus>> {
@@ -229,24 +262,12 @@ pub async fn list(State(state): State<AppState>, principal: Principal) -> ApiRes
     let requests = state
         .db
         .call(move |conn| {
-            let mut statement = conn.prepare(
-                "SELECT id, device_name, platform, app_version, verification_code, created_at_ms, expires_at_ms \
-                 FROM pairing_requests WHERE user_id = ?1 AND status = 'pending' AND expires_at_ms > ?2 \
-                 ORDER BY created_at_ms",
-            )?;
+            let mut statement = conn.prepare(&format!(
+                "SELECT {INFO_COLUMNS} FROM pairing_requests \
+                 WHERE user_id = ?1 AND status = 'pending' AND expires_at_ms > ?2 ORDER BY created_at_ms"
+            ))?;
             let rows = statement
-                .query_map(params![user_id, UnixMillis::now().0], |row| {
-                    let platform: String = row.get(2)?;
-                    Ok(PairingRequestInfo {
-                        id: repo::parse_col(row, 0)?,
-                        device_name: row.get(1)?,
-                        platform: repo::enum_from_text(&platform)?,
-                        app_version: row.get(3)?,
-                        verification_code: repo::parse_col(row, 4)?,
-                        created_at_ms: UnixMillis(row.get(5)?),
-                        expires_at_ms: UnixMillis(row.get(6)?),
-                    })
-                })?
+                .query_map(params![user_id, UnixMillis::now().0], info_from_row)?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             Ok(rows)
         })
@@ -294,6 +315,7 @@ pub async fn approve(
                 "UPDATE pairing_requests SET status = 'approved', device_id = ?1, expires_at_ms = ?2 WHERE id = ?3",
                 params![device_id.to_string(), now + api::PAIRING_TTL_MS, id.to_string()],
             )?;
+            audit::record(&tx, principal.into(), "pairing_approved", Some(&name), None)?;
             tx.commit()?;
             tracing::info!("appairage de « {name} » approuvé");
             Ok(())
@@ -312,6 +334,13 @@ pub async fn reject(
     state
         .db
         .call(move |conn| {
+            let name: Option<String> = conn
+                .query_row(
+                    "SELECT device_name FROM pairing_requests WHERE id = ?1",
+                    [id.to_string()],
+                    |row| row.get(0),
+                )
+                .optional()?;
             let changed = conn.execute(
                 "UPDATE pairing_requests SET status = 'rejected' \
                  WHERE id = ?1 AND user_id = ?2 AND status IN ('awaiting_confirmation', 'pending')",
@@ -320,6 +349,7 @@ pub async fn reject(
             if changed == 0 {
                 return Err(ApiError::not_found("demande d'appairage inconnue ou déjà traitée"));
             }
+            audit::record(conn, principal.into(), "pairing_rejected", name.as_deref(), None)?;
             tracing::info!("demande d'appairage refusée");
             Ok(())
         })

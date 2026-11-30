@@ -52,7 +52,7 @@ async fn info_healthz_and_web_ui() {
             .unwrap()
             .contains("frame-ancestors 'none'")
     );
-    assert!(page.text().await.unwrap().contains("Nombre de versions à garder"));
+    assert!(page.text().await.unwrap().contains("Versions à garder"));
     assert_eq!(
         server.client.get(server.url("/app.js")).send().await.unwrap().status(),
         StatusCode::OK
@@ -823,8 +823,19 @@ async fn retention_pinning_and_garbage_collection() {
         }
     }
 
-    let game: GameSummary = server
+    let refused = server
         .device(&token, Method::PATCH, &format!("/api/v1/games/{key}"))
+        .json(&json!({ "keep_last": 2 }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        refused.status(),
+        StatusCode::FORBIDDEN,
+        "un appareil ne réduit pas la rétention"
+    );
+    let game: GameSummary = server
+        .admin(Method::PATCH, &format!("/api/v1/games/{key}"))
         .json(&json!({ "keep_last": 2 }))
         .send()
         .await

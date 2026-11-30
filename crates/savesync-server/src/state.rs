@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use savesync_core::api::ServerInfo;
@@ -11,6 +12,9 @@ use crate::blobs::BlobStore;
 use crate::config::Config;
 use crate::db::Db;
 use crate::error::{ApiError, ApiResult};
+use crate::events::EventHub;
+use crate::integrity::Integrity;
+use crate::notify::{self, Notifier};
 use crate::ratelimit::RateLimiter;
 
 #[derive(Clone)]
@@ -28,6 +32,25 @@ pub struct Inner {
     pub blob_gate: RwLock<()>,
     pub pair_limiter: RateLimiter,
     pub login_limiter: RateLimiter,
+    pub events: EventHub,
+    pub notifier: Notifier,
+    pub integrity: Integrity,
+    pub counters: Counters,
+    pub started_at_ms: i64,
+}
+
+#[derive(Debug, Default)]
+pub struct Counters {
+    pub blobs_received: AtomicU64,
+    pub bytes_received: AtomicU64,
+    pub snapshots_created: AtomicU64,
+    pub conflicts: AtomicU64,
+}
+
+impl Counters {
+    pub fn add(counter: &AtomicU64, n: u64) {
+        counter.fetch_add(n, Ordering::Relaxed);
+    }
 }
 
 impl AppState {
@@ -42,6 +65,11 @@ impl AppState {
                 blob_gate: RwLock::new(()),
                 pair_limiter: RateLimiter::new(10, Duration::from_secs(600)),
                 login_limiter: RateLimiter::new(10, Duration::from_secs(300)),
+                events: EventHub::new(),
+                notifier: Notifier::default(),
+                integrity: Integrity::default(),
+                counters: Counters::default(),
+                started_at_ms: savesync_core::time::UnixMillis::now().0,
             }),
         }
     }
@@ -70,9 +98,31 @@ impl AppState {
                 "espace insuffisant : {available} octets libres, {needed} demandés, réserve {}",
                 self.config.min_free_bytes
             );
+            self.warn_disk_low(available);
             return Err(ApiError::insufficient_storage("plus assez d'espace sur le serveur"));
         }
         Ok(())
+    }
+}
+
+impl AppState {
+    pub fn warn_disk_low(&self, available: u64) {
+        notify::send(
+            self,
+            notify::Event::DiskLow,
+            "disk",
+            notify::Message {
+                title: "SaveSync : disque presque plein".into(),
+                body: format!(
+                    "Il reste {} Mo sur le disque des sauvegardes du serveur « {} ». Les nouvelles sauvegardes \
+                     seront refusées sous {} Mo.",
+                    available / (1024 * 1024),
+                    self.config.server_name,
+                    self.config.min_free_bytes / (1024 * 1024)
+                ),
+                urgent: true,
+            },
+        );
     }
 }
 

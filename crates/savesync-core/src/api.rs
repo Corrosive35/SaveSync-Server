@@ -19,6 +19,7 @@ pub const MAX_DISPLAY_NAME_LEN: usize = 200;
 pub const PAIRING_TTL_MS: i64 = 10 * 60 * 1000;
 pub const PAIRING_POLL_INTERVAL_MS: i64 = 2_000;
 pub const MAX_SNAPSHOTS_PAGE: u32 = 200;
+pub const EVENTS_KEEP_ALIVE_MS: i64 = 20_000;
 
 pub mod routes {
     pub const HEALTHZ: &str = "/healthz";
@@ -38,6 +39,8 @@ pub mod routes {
     pub const GAME_SNAPSHOTS: &str = "/api/v1/games/{key}/snapshots";
     pub const GAME_SNAPSHOT: &str = "/api/v1/games/{key}/snapshots/{snapshot_id}";
     pub const GAME_SNAPSHOT_ZIP: &str = "/api/v1/games/{key}/snapshots/{snapshot_id}/zip";
+    pub const GAME_SNAPSHOT_DIFF: &str = "/api/v1/games/{key}/snapshots/{snapshot_id}/diff";
+    pub const EVENTS: &str = "/api/v1/events";
 }
 
 pub mod mdns {
@@ -303,6 +306,46 @@ pub struct SnapshotDetail {
     pub manifest: SnapshotManifest,
 }
 
+/// Rien n'est rejoué : relire `GET /games` après chaque connexion et à chaque `Resync`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ServerEvent {
+    SnapshotCreated {
+        snapshot: SnapshotSummary,
+    },
+    HeadChanged {
+        game: GameKey,
+        head: Option<SnapshotId>,
+    },
+    NeedsReview {
+        game: GameKey,
+        needs_review: bool,
+    },
+    PairingRequested {
+        request: PairingRequestInfo,
+    },
+    /// Jeu renommé, fusionné, supprimé ou restauré : la liste est à relire.
+    GamesChanged,
+    /// Des événements ont été perdus (client trop lent) : tout relire.
+    Resync,
+    #[serde(other)]
+    Unknown,
+}
+
+impl ServerEvent {
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::SnapshotCreated { .. } => "snapshot_created",
+            Self::HeadChanged { .. } => "head_changed",
+            Self::NeedsReview { .. } => "needs_review",
+            Self::PairingRequested { .. } => "pairing_requested",
+            Self::GamesChanged => "games_changed",
+            Self::Resync => "resync",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ErrorCode {
@@ -426,6 +469,8 @@ mod tests {
             routes::GAME_SNAPSHOTS,
             routes::GAME_SNAPSHOT,
             routes::GAME_SNAPSHOT_ZIP,
+            routes::GAME_SNAPSHOT_DIFF,
+            routes::EVENTS,
         ];
         for route in all {
             assert!(route.starts_with(API_PREFIX), "{route}");
@@ -547,6 +592,28 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(round_trip(&clear), serde_json::json!({ "label": "" }));
+    }
+
+    #[test]
+    fn server_events_are_tagged() {
+        let created = ServerEvent::SnapshotCreated { snapshot: summary() };
+        let json = round_trip(&created);
+        assert_eq!(json["type"], created.name());
+        assert_eq!(json["snapshot"]["seq"], 2);
+        let head = round_trip(&ServerEvent::HeadChanged {
+            game: "steam:504230".parse().unwrap(),
+            head: None,
+        });
+        assert_eq!(
+            head,
+            serde_json::json!({ "type": "head_changed", "game": "steam:504230", "head": null })
+        );
+        assert_eq!(
+            round_trip(&ServerEvent::GamesChanged),
+            serde_json::json!({ "type": "games_changed" })
+        );
+        let future: ServerEvent = serde_json::from_str(r#"{"type":"quota_reached","game":"x"}"#).unwrap();
+        assert_eq!(future, ServerEvent::Unknown);
     }
 
     #[test]

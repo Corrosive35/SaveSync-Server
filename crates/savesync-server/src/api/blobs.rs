@@ -17,7 +17,7 @@ use crate::auth::{DeviceOnly, Principal};
 use crate::blobs::{BlobStore, BlobWriteError};
 use crate::error::{ApiError, ApiResult};
 use crate::repo;
-use crate::state::AppState;
+use crate::state::{AppState, Counters};
 
 const CHUNK: usize = 64 * 1024;
 
@@ -110,6 +110,8 @@ pub async fn put_blob(
         .db
         .call(move |conn| Ok(repo::insert_blob(conn, &hash, stored)?))
         .await?;
+    Counters::add(&state.counters.blobs_received, 1);
+    Counters::add(&state.counters.bytes_received, stored.size);
     Ok(StatusCode::CREATED)
 }
 

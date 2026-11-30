@@ -18,6 +18,7 @@ macro_rules! serde_via_str {
 }
 
 pub mod api;
+pub mod diff;
 pub mod game_key;
 pub mod hash;
 pub mod ids;

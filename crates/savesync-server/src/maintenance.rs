@@ -12,11 +12,13 @@ use tokio::sync::watch;
 use tokio::time::{Instant, interval_at};
 
 use crate::api::pairing;
+use crate::audit::{self, Actor};
 use crate::blobs::sync_dir;
-use crate::db::Db;
+use crate::db::{self, Db, meta_keys};
 use crate::error::{ApiError, ApiResult};
-use crate::repo::{self, immediate};
+use crate::repo::immediate;
 use crate::state::AppState;
+use crate::{integrity, notify, retention, trash};
 
 const FIRST_RUN_DELAY: Duration = Duration::from_secs(10 * 60);
 const CLEANUP_INTERVAL: Duration = Duration::from_secs(3600);
@@ -140,6 +142,99 @@ fn file_stamp(time: UnixMillis) -> String {
     )
 }
 
+pub async fn expire_trash(state: &AppState, now: UnixMillis) -> ApiResult<trash::PurgeReport> {
+    state
+        .db
+        .call(move |conn| {
+            let report = trash::purge_expired(conn, now)?;
+            if report != trash::PurgeReport::default() {
+                let detail = format!(
+                    "{} jeu(x) et {} version(s) restés {} jours dans la corbeille",
+                    report.games,
+                    report.snapshots,
+                    trash::TRASH_DAYS
+                );
+                audit::record(conn, Actor::System, "trash_expired", None, Some(&detail))?;
+                tracing::info!("corbeille : {detail}");
+            }
+            audit::rotate(conn)?;
+            Ok(report)
+        })
+        .await
+}
+
+const DAY_MS: i64 = 86_400_000;
+
+/// Lecture seule tant qu'aucun nouvel appareil muet n'est trouvé : les disques peuvent dormir.
+pub async fn check_silent_devices(state: &AppState, now: UnixMillis) -> ApiResult<usize> {
+    let silent = state
+        .db
+        .call(move |conn| {
+            let settings = notify::load(conn)?;
+            let any_enabled = notify::Service::ALL
+                .iter()
+                .any(|s| settings.target(*s).is_some_and(|t| t.enabled));
+            if !any_enabled || !settings.wants(notify::Event::DeviceSilent) {
+                return Ok(Vec::new());
+            }
+            let cutoff = now.0 - i64::from(settings.device_silent_days) * DAY_MS;
+            let devices: Vec<(String, String, i64)> = {
+                let mut statement = conn.prepare(
+                    "SELECT id, name, COALESCE(last_seen_at_ms, paired_at_ms) FROM devices \
+                     WHERE revoked_at_ms IS NULL AND token_hash IS NOT NULL \
+                     AND COALESCE(last_seen_at_ms, paired_at_ms) < ?1",
+                )?;
+                statement
+                    .query_map([cutoff], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+                    .collect::<rusqlite::Result<_>>()?
+            };
+            let notified: std::collections::BTreeMap<String, i64> = db::get_meta(conn, meta_keys::SILENT_NOTIFIED)?
+                .and_then(|text| serde_json::from_str(&text).ok())
+                .unwrap_or_default();
+            let fresh: Vec<(String, String, i64)> = devices
+                .iter()
+                .filter(|(id, _, seen)| notified.get(id) != Some(seen))
+                .cloned()
+                .collect();
+            if !fresh.is_empty() {
+                let current: std::collections::BTreeMap<&String, i64> =
+                    devices.iter().map(|(id, _, seen)| (id, *seen)).collect();
+                let text = serde_json::to_string(&current).map_err(|e| ApiError::internal("appareils muets", e))?;
+                db::set_meta(conn, meta_keys::SILENT_NOTIFIED, &text)?;
+            }
+            Ok(fresh)
+        })
+        .await?;
+    for (id, name, seen) in &silent {
+        let days = (now.0 - seen) / DAY_MS;
+        notify::send(
+            state,
+            notify::Event::DeviceSilent,
+            id,
+            notify::Message {
+                title: format!("SaveSync : « {name} » ne donne plus de nouvelles"),
+                body: format!(
+                    "L'appareil « {name} » n'a pas contacté le serveur depuis {days} jours. Si vous jouez encore \
+                     dessus, ouvrez SaveSync pour vérifier qu'il est toujours relié."
+                ),
+                urgent: false,
+            },
+        );
+    }
+    Ok(silent.len())
+}
+
+fn check_disk(state: &AppState) {
+    let dir = &state.config.data_dir;
+    let (Ok(free), Ok(total)) = (fs4::available_space(dir), fs4::total_space(dir)) else {
+        return;
+    };
+    let threshold = state.config.min_free_bytes.saturating_mul(2).max(total / 20);
+    if free < threshold {
+        state.warn_disk_low(free);
+    }
+}
+
 async fn cleanup(state: &AppState) -> ApiResult<()> {
     state
         .db
@@ -174,8 +269,19 @@ pub async fn run(state: AppState, mut shutdown: watch::Receiver<bool>) {
                 if let Err(e) = cleanup(&state).await {
                     tracing::warn!("nettoyage : {e:?}");
                 }
+                check_disk(&state);
+                if let Err(e) = check_silent_devices(&state, UnixMillis::now()).await {
+                    tracing::warn!("appareils muets : {e:?}");
+                }
             }
             _ = gc_tick.tick() => {
+                // La rétention suit le réglage même sans nouvel envoi depuis son changement.
+                if let Err(e) = state.db.call(|conn| Ok(retention::apply_all(conn, UnixMillis::now())?)).await {
+                    tracing::warn!("rétention : {e:?}");
+                }
+                if let Err(e) = expire_trash(&state, UnixMillis::now()).await {
+                    tracing::warn!("corbeille : {e:?}");
+                }
                 if let Err(e) = collect_garbage(&state).await {
                     tracing::warn!("ménage : {e:?}");
                 }
@@ -188,9 +294,15 @@ pub async fn run(state: AppState, mut shutdown: watch::Receiver<bool>) {
                     Ok(Err(e)) => tracing::warn!("copie de la base impossible : {e}"),
                     Err(e) => tracing::warn!("copie de la base impossible : {e}"),
                 }
-                // La rétention suit le réglage même sans nouvel envoi depuis son changement.
-                if let Err(e) = state.db.call(|conn| Ok(repo::apply_retention_all(conn)?)).await {
-                    tracing::warn!("rétention : {e:?}");
+                // Juste après le ménage, qui a déjà réveillé les disques.
+                match state.db.call(|conn| Ok(integrity::is_due(conn, UnixMillis::now())?)).await {
+                    Ok(true) => {
+                        if let Err(e) = integrity::run(&state, Actor::System).await {
+                            tracing::warn!("contrôle d'intégrité : {e:?}");
+                        }
+                    }
+                    Ok(false) => {}
+                    Err(e) => tracing::warn!("contrôle d'intégrité : {e:?}"),
                 }
             }
         }

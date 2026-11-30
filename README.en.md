@@ -8,6 +8,8 @@ It runs in a Docker container (amd64 and arm64), with Unraid as the main target.
 
 > **Status: version 0.1.0, first published release, being tried out.** Image: `ghcr.io/corrosive35/savesync-server`
 > (amd64, arm64). The [SaveSync](https://github.com/Corrosive35/SaveSync) 0.1.0 app links to it, backs up and restores.
+> This page describes the main branch, which prepares V1: the trash, full history, notifications, integrity check
+> and export are not in the published image yet.
 
 ## Features
 
@@ -19,8 +21,23 @@ It runs in a Docker container (amd64 and arm64), with Unraid as the main target.
 - **Secure pairing**: each new device shows a 6-digit code to compare and approve in the web interface. The code is
   bound to the server certificate, which defeats a fake server on the network.
 - **HTTPS out of the box**: a self-signed certificate is created on first start (or bring your own).
-- **Web interface** (in French): status and disk usage, devices, games and versions (pin, download as ZIP), number of
-  versions to keep.
+- **Tiered retention**: the last 20 versions of each game, plus one per day over 7 days and one per week over 8 weeks
+  (adjustable). The current version, pinned versions and both playthroughs of a game "To check" are never deleted.
+- **Append-only devices**: a linked device uploads versions, pins and labels them, but cannot delete anything. Only
+  the web interface deletes, and everything first goes to a **30-day trash**, restorable. Ransomware on a PC
+  therefore cannot wipe the history.
+- **Web interface** (in French): status and disk usage, devices, history of each game, **differences between two
+  versions** (added, modified, removed files), ZIP download, rename a game, **merge** two games (a non-Steam game seen
+  under two names), trash, action log, settings.
+- **Live events** (`/api/v1/events`): the web interface and the apps learn about a new version or a new device without
+  polling the server.
+- **Notifications** through ntfy, Discord or Gotify: two different playthroughs, disk almost full, device silent for a
+  long time, damaged file. "Send a test" button.
+- **Scheduled integrity check** (weekly by default): every file is read back and its hash verified.
+- **Export**: a ZIP readable without SaveSync (latest version of each game, in folders) and a full archive to move to
+  another server.
+- **Action log**: logins, approved or removed devices, deletions, restores, settings.
+- **Prometheus metrics** (`/metrics`), off by default.
 - **Safeguards** against data loss (see below).
 
 ## Installing with Docker
@@ -70,7 +87,14 @@ docker exec savesync /usr/local/bin/savesync-server reset-admin-key
 - It rejects new uploads (HTTP 507) when less than `SAVESYNC_MIN_FREE_MB` is left on the data disk.
 - The database is copied every day, if it changed, to `/data/backups`. The saves disk therefore holds everything
   needed to rebuild if the cache is lost.
-- Nothing is written to disk while the server is idle: disks can spin down.
+- Nothing is written to disk while the server is idle: disks can spin down. An app connected to the event stream writes
+  nothing either.
+- A deletion made in the web interface goes through the trash (30 days). A device can neither delete a version, nor
+  reduce retention, nor unpin a version pinned by someone else. A removed device loses its event stream at once.
+- Notification addresses and tokens are stored in clear in the database (and therefore in its copies in
+  `/data/backups`): protect access to `/data` as you would the saves themselves.
+- The integrity check moves a damaged file aside (`/data/quarantine`) and removes it from the index: the next upload
+  from a device that still has it replaces it. The result is shown in the web interface and sent as a notification.
 
 ## Environment variables
 
@@ -90,10 +114,57 @@ docker exec savesync /usr/local/bin/savesync-server reset-admin-key
 | `SAVESYNC_MAX_FILE_MB` | `16384` | Maximum size of an uploaded file |
 | `SAVESYNC_GC_INTERVAL_HOURS` | `24` | Interval of the cleanup and database copy |
 | `SAVESYNC_GC_GRACE_HOURS` | `24` | Minimum age of an unused file before it is deleted |
+| `SAVESYNC_METRICS_TOKEN` | — | Enables `/metrics` (Prometheus), protected by this token (at least 16 characters) |
 | `SAVESYNC_ALLOW_UNMOUNTED` | `false` | Accepts unmounted folders (development outside a container) |
 | `SAVESYNC_LOG` | `info` | Log level: `warn`, `info` or `debug` |
 
-Binary commands: `savesync-server [healthcheck | reset-admin-key | version]`.
+Binary commands: `savesync-server [healthcheck | reset-admin-key | export <file.zip> | import <file.zip> | version]`.
+
+Tiered retention, notifications and the integrity check are set in the web interface ("Réglages" tab).
+
+## Notifications
+
+In "Réglages", fill in one or more services, then click **Envoyer un test** (send a test):
+
+- **ntfy**: the topic address (`https://ntfy.sh/my-topic`, or your own ntfy server), and an access token if the topic
+  is protected;
+- **Discord**: the channel webhook address (Channel settings > Integrations > Webhooks);
+- **Gotify**: your Gotify server address and an application token.
+
+Addresses and tokens are never shown again nor written to the log. Sends give up after 10 seconds; the same alert is
+not repeated within 24 hours. A service on the local network over HTTPS needs a recognised certificate (otherwise,
+use its `http://` address).
+
+## Prometheus
+
+With `SAVESYNC_METRICS_TOKEN` set, `/metrics` reports the number of games, versions, devices, the space used, the
+result of the last integrity check, etc. Example configuration:
+
+```yaml
+scrape_configs:
+  - job_name: savesync
+    scheme: https
+    tls_config: { insecure_skip_verify: true }   # self-signed certificate
+    authorization: { credentials: "<token>" }
+    static_configs: [{ targets: ["tower:7420"] }]
+```
+
+## Moving to another server
+
+1. On the old server: web interface > Réglages > Exporter > **Archive complète** (full archive), or
+   `docker exec savesync /usr/local/bin/savesync-server export /data/archive.zip`.
+2. Install the new server, copy the archive into its saves folder, then, before using that server:
+
+   ```bash
+   docker exec savesync /usr/local/bin/savesync-server import /data/archive.zip
+   ```
+
+   Every file is checked against its SHA-256 hash; a damaged or modified archive is rejected without writing anything
+   to the database. The trash and the action log are not carried over.
+3. Link each device again (the new server's certificate is different).
+
+The **readable ZIP** (latest version of each game) opens without SaveSync: each game has its folder, the first level
+gives the original location (`winAppData` = `%APPDATA%`, etc., detailed in `LISEZMOI.txt`).
 
 ## Building the image
 
@@ -111,8 +182,10 @@ Static (musl) binary in an empty image, running as `99:100`, with a built-in hea
   damaged file visible; leftovers are removed on the next start.
 - The file list of each version is also stored in `/data/blobs`: the SQLite database is only an index. To check a
   file without SaveSync: `zstd -dc <file> | sha256sum`.
-- Retention: the last N versions of each game (20 by default), plus the current version and pinned versions, which
-  are never deleted.
+- Retention: the last N versions of each game (20 by default), plus the most recent one of each day (7 days) and of
+  each week (8 weeks, Monday to Sunday, UTC). The current version, pinned versions and, while the game is "To check",
+  both conflicting playthroughs are never deleted. A version less than a day old dropped after an upload goes to the
+  trash (a burst of uploads cannot wipe out the day); otherwise retention deletes directly.
 
 ## Development
 

@@ -20,6 +20,8 @@ bytes = "1.12"
 fs4 = "1.1"
 mdns-sd = "0.22"
 rcgen = { version = "0.14.10", default-features = false, features = ["crypto", "pem", "ring"] }
+# Notifications sortantes seulement ; certificats racines embarqués (l'image n'a pas de magasin système).
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "json"] }
 rusqlite = { version = "0.43", features = ["bundled"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "net", "fs", "signal", "sync", "time", "io-util"] }
@@ -27,6 +29,7 @@ tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring
 tokio-stream = "0.1.19"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
+webpki-root-certs = "1.0.12"
 zip = { version = "9.9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 zstd = { version = "0.14", default-features = false }
 

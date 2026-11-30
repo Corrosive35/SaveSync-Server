@@ -8,7 +8,10 @@ use thiserror::Error;
 
 use crate::error::{ApiError, ApiResult};
 
-const MIGRATIONS: &[&str] = &[include_str!("migrations/0001_initial.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("migrations/0001_initial.sql"),
+    include_str!("migrations/0002_v1.sql"),
+];
 
 pub const SCHEMA_VERSION: usize = MIGRATIONS.len();
 
@@ -24,7 +27,7 @@ pub struct Db {
 pub enum DbError {
     #[error("base {path} : {source}")]
     Sqlite { path: PathBuf, source: rusqlite::Error },
-    #[error("base {path} au schéma {found}, plus récent que ce serveur (schéma {expected}) : mets le serveur à jour")]
+    #[error("base {path} au schéma {found}, plus récent que ce serveur (schéma {expected}) : mettez le serveur à jour")]
     TooNew {
         path: PathBuf,
         found: usize,
@@ -150,6 +153,12 @@ pub mod meta_keys {
     pub const ADMIN_KEY_HASH: &str = "admin_key_hash";
     /// En clair jusqu'à la première connexion, pour la réafficher au démarrage.
     pub const ADMIN_KEY_UNTIL_FIRST_LOGIN: &str = "admin_key_until_first_login";
+    pub const KEEP_DAILY: &str = "keep_daily";
+    pub const KEEP_WEEKLY: &str = "keep_weekly";
+    pub const NOTIFICATIONS: &str = "notifications";
+    pub const SILENT_NOTIFIED: &str = "silent_devices_notified";
+    pub const INTEGRITY_SCHEDULE: &str = "integrity_schedule";
+    pub const INTEGRITY_LAST: &str = "integrity_last";
 }
 
 #[cfg(test)]

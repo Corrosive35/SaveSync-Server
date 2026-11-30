@@ -3,9 +3,10 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use savesync_core::Sha256;
-use savesync_core::api::{GameList, GameSummary, UpdateGameRequest};
+use savesync_core::api::{GameList, GameSummary, ServerEvent, UpdateGameRequest};
 
 use super::{ApiJson, parse_game_key};
+use crate::audit;
 use crate::auth::Principal;
 use crate::error::{ApiError, ApiResult};
 use crate::repo;
@@ -64,13 +65,33 @@ pub async fn update(
     ApiJson(update): ApiJson<UpdateGameRequest>,
 ) -> ApiResult<Json<GameSummary>> {
     let key = parse_game_key(&key)?;
-    let summary = state
+    let renamed = update.name.is_some() || update.aliases.is_some();
+    let (before, summary) = state
         .db
         .call(move |conn| {
-            let user_id = principal.user_id();
-            let game = repo::require_game(conn, user_id, &key)?;
-            repo::update_game(conn, &game, user_id, update)
+            let game = repo::require_game(conn, principal.user_id(), &key)?;
+            let keep_last = update.keep_last;
+            let summary = repo::update_game(conn, &game, principal, update)?;
+            let actor = principal.into();
+            if summary.name != game.name {
+                let detail = format!("« {} » devient « {} »", game.name, summary.name);
+                audit::record(conn, actor, "game_renamed", Some(&game.key.to_string()), Some(&detail))?;
+            }
+            if let Some(keep_last) = keep_last.filter(|n| Some(*n) != game.keep_last) {
+                let detail = format!("{keep_last} dernières versions gardées");
+                audit::record(conn, actor, "game_retention", Some(&summary.name), Some(&detail))?;
+            }
+            Ok((game, summary))
         })
         .await?;
+    if before.needs_review != summary.needs_review {
+        state.events.publish(ServerEvent::NeedsReview {
+            game: summary.key.clone(),
+            needs_review: summary.needs_review,
+        });
+    }
+    if renamed {
+        state.events.publish(ServerEvent::GamesChanged);
+    }
     Ok(Json(summary))
 }

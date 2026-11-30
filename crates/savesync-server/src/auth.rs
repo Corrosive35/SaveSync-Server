@@ -83,7 +83,7 @@ impl FromRequestParts<AppState> for AdminOnly {
     }
 }
 
-async fn authenticate(headers: &HeaderMap, method: &Method, state: &AppState) -> ApiResult<Principal> {
+pub(crate) async fn authenticate(headers: &HeaderMap, method: &Method, state: &AppState) -> ApiResult<Principal> {
     if let Some(value) = headers.get(header::AUTHORIZATION) {
         let value = value.to_str().map_err(|_| ApiError::unauthorized())?;
         let (scheme, credential) = value.split_once(' ').ok_or_else(ApiError::unauthorized)?;
@@ -120,6 +120,51 @@ async fn authenticate(headers: &HeaderMap, method: &Method, state: &AppState) ->
         return Ok(Principal::Admin);
     }
     Err(ApiError::unauthorized())
+}
+
+/// Revérifié sans rien écrire (pas de `last_seen`) : une connexion longue ne doit pas réveiller les disques.
+#[derive(Debug, Clone)]
+pub enum Credential {
+    Device(DeviceId),
+    AdminKey(String),
+    AdminSession(String),
+}
+
+impl Credential {
+    pub fn of(headers: &HeaderMap, principal: Principal) -> Self {
+        match principal {
+            Principal::Device(device) => Self::Device(device.id),
+            Principal::Admin => {
+                let key = headers
+                    .get(header::AUTHORIZATION)
+                    .and_then(|value| value.to_str().ok())
+                    .and_then(|value| value.split_once(' '))
+                    .map(|(_, credential)| admin_key_hash(credential.trim()));
+                match key {
+                    Some(hash) => Self::AdminKey(hash),
+                    None => Self::AdminSession(
+                        session_cookie(headers)
+                            .map(|token| Sha256::digest(token.as_bytes()).to_hex())
+                            .unwrap_or_default(),
+                    ),
+                }
+            }
+        }
+    }
+
+    pub fn still_valid(&self, conn: &Connection) -> rusqlite::Result<bool> {
+        match self {
+            Self::Device(id) => conn.query_row(
+                "SELECT EXISTS (SELECT 1 FROM devices WHERE id = ?1 AND revoked_at_ms IS NULL \
+                 AND token_hash IS NOT NULL)",
+                [id.to_string()],
+                |row| row.get(0),
+            ),
+            Self::AdminKey(hash) => Ok(db::get_meta(conn, meta_keys::ADMIN_KEY_HASH)?
+                .is_some_and(|expected| constant_time_eq(expected.as_bytes(), hash.as_bytes()))),
+            Self::AdminSession(hash) => session_valid(conn, hash),
+        }
+    }
 }
 
 fn lookup_device(conn: &Connection, token_hash: &str) -> rusqlite::Result<Option<DeviceAuth>> {
@@ -246,7 +291,7 @@ pub fn delete_session(conn: &Connection, token: &str) -> rusqlite::Result<()> {
     Ok(())
 }
 
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 

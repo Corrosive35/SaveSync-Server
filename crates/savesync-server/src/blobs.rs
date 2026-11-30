@@ -119,6 +119,14 @@ impl BlobStore {
         }
     }
 
+    /// Un blob abîmé est déplacé, jamais effacé : on peut encore tenter de le récupérer à la main.
+    pub fn quarantine(&self, hash: &Sha256, dir: &Path) -> io::Result<()> {
+        fs::create_dir_all(dir)?;
+        let stamp = savesync_core::time::UnixMillis::now().0;
+        fs::rename(self.path_for(hash), dir.join(format!("{}.{stamp}", hash.to_hex())))?;
+        sync_dir(dir)
+    }
+
     pub fn list(&self) -> io::Result<Vec<(Sha256, SystemTime)>> {
         let mut found = Vec::new();
         for level1 in read_dirs(&self.root)? {

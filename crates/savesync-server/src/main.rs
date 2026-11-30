@@ -1,18 +1,22 @@
 use std::process::ExitCode;
 
+use std::path::PathBuf;
+
 use savesync_server::config::Config;
 use savesync_server::db::Db;
-use savesync_server::{auth, healthcheck, server};
+use savesync_server::{archive, auth, healthcheck, server};
 use tracing_subscriber::EnvFilter;
 
 const USAGE: &str = "\
 Usage : savesync-server [commande]
 
 Commandes :
-  (aucune)          démarre le serveur
-  healthcheck       vérifie que le serveur local répond (code de sortie 0)
-  reset-admin-key   crée une nouvelle clé d'administration et ferme les sessions ouvertes
-  version           affiche la version
+  (aucune)                  démarre le serveur
+  healthcheck               vérifie que le serveur local répond (code de sortie 0)
+  reset-admin-key           crée une nouvelle clé d'administration et ferme les sessions ouvertes
+  export <fichier.zip>      écrit une archive complète (versions et fichiers), pour changer de serveur
+  import <fichier.zip>      reprend une archive complète dans un serveur vide (empreintes vérifiées)
+  version                   affiche la version
 
 Réglages : variables d'environnement SAVESYNC_* (voir le README).";
 
@@ -28,7 +32,7 @@ fn main() -> ExitCode {
             println!("{USAGE}");
             return ExitCode::SUCCESS;
         }
-        "healthcheck" | "reset-admin-key" => {}
+        "healthcheck" | "reset-admin-key" | "export" | "import" => {}
         other => {
             eprintln!("commande inconnue : {other}\n\n{USAGE}");
             return ExitCode::from(2);
@@ -66,6 +70,17 @@ fn main() -> ExitCode {
             }
         },
         "reset-admin-key" => reset_admin_key(&config),
+        "export" | "import" => {
+            let Some(path) = std::env::args().nth(2).map(PathBuf::from) else {
+                eprintln!("fichier attendu : savesync-server {command} <fichier.zip>");
+                return ExitCode::from(2);
+            };
+            if command == "export" {
+                export(&config, &path)
+            } else {
+                import(&config, &path)
+            }
+        }
         _ => runtime.block_on(serve(config)),
     }
 }
@@ -85,6 +100,48 @@ fn reset_admin_key(config: &Config) -> ExitCode {
         }
         Err(e) => {
             eprintln!("{e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn export(config: &Config, path: &std::path::Path) -> ExitCode {
+    match archive::export_to_file(config, path) {
+        Ok(index) => {
+            let versions: usize = index.games.iter().map(|g| g.snapshots.len()).sum();
+            println!(
+                "Archive écrite : {} ({} jeu(x), {versions} version(s), {} fichier(s)).",
+                path.display(),
+                index.games.len(),
+                index.blobs.len()
+            );
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("export impossible : {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn import(config: &Config, path: &std::path::Path) -> ExitCode {
+    match archive::import(config, path) {
+        Ok(report) => {
+            println!(
+                "Import terminé : {} jeu(x), {} version(s), {} fichier(s) vérifié(s).",
+                report.games, report.snapshots, report.blobs
+            );
+            if !report.skipped.is_empty() {
+                println!(
+                    "Versions incomplètes sur le serveur d'origine, non reprises : {}",
+                    report.skipped.join(", ")
+                );
+            }
+            println!("Les appareils devront être reliés à nouveau à ce serveur.");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("import impossible : {e}");
             ExitCode::FAILURE
         }
     }

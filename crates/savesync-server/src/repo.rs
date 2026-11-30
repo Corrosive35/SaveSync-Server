@@ -14,9 +14,11 @@ use savesync_core::{GameKey, Sha256};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+use crate::auth::Principal;
 use crate::blobs::{BlobStore, BlobWriteError, StoredBlob};
 use crate::db::{self, meta_keys};
 use crate::error::{ApiError, ApiResult};
+use crate::retention;
 
 pub(crate) fn parse_col<T>(row: &Row<'_>, index: usize) -> rusqlite::Result<T>
 where
@@ -40,11 +42,11 @@ pub(crate) fn enum_from_text<T: DeserializeOwned>(text: &str) -> rusqlite::Resul
         .map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, Type::Text, Box::new(e)))
 }
 
-fn to_i64(value: u64) -> i64 {
+pub(crate) fn to_i64(value: u64) -> i64 {
     i64::try_from(value).unwrap_or(i64::MAX)
 }
 
-fn to_u64(value: i64) -> u64 {
+pub(crate) fn to_u64(value: i64) -> u64 {
     u64::try_from(value).unwrap_or(0)
 }
 
@@ -75,9 +77,10 @@ pub struct GameRow {
     pub next_seq: u64,
 }
 
-const GAME_COLUMNS: &str = "g.id, g.key, g.name, g.head_snapshot_id, g.needs_review, g.keep_last, g.next_seq";
+pub(crate) const GAME_COLUMNS: &str =
+    "g.id, g.key, g.name, g.head_snapshot_id, g.needs_review, g.keep_last, g.next_seq";
 
-fn game_from_row(row: &Row<'_>) -> rusqlite::Result<GameRow> {
+pub(crate) fn game_from_row(row: &Row<'_>) -> rusqlite::Result<GameRow> {
     let head: Option<String> = row.get(3)?;
     Ok(GameRow {
         id: row.get(0)?,
@@ -94,7 +97,9 @@ pub fn find_game(conn: &Connection, user_id: i64, key: &GameKey) -> rusqlite::Re
     let key = key.to_string();
     let direct = conn
         .query_row(
-            &format!("SELECT {GAME_COLUMNS} FROM games g WHERE g.user_id = ?1 AND g.key = ?2"),
+            &format!(
+                "SELECT {GAME_COLUMNS} FROM games g WHERE g.user_id = ?1 AND g.key = ?2 AND g.deleted_at_ms IS NULL"
+            ),
             params![user_id, key],
             game_from_row,
         )
@@ -105,7 +110,7 @@ pub fn find_game(conn: &Connection, user_id: i64, key: &GameKey) -> rusqlite::Re
     conn.query_row(
         &format!(
             "SELECT {GAME_COLUMNS} FROM games g JOIN game_aliases a ON a.game_id = g.id \
-             WHERE a.user_id = ?1 AND a.alias = ?2"
+             WHERE a.user_id = ?1 AND a.alias = ?2 AND g.deleted_at_ms IS NULL"
         ),
         params![user_id, key],
         game_from_row,
@@ -117,7 +122,7 @@ pub fn require_game(conn: &Connection, user_id: i64, key: &GameKey) -> ApiResult
     find_game(conn, user_id, key)?.ok_or_else(|| ApiError::not_found(format!("jeu inconnu : {key}")))
 }
 
-fn create_game(conn: &Connection, user_id: i64, key: &GameKey, name: &str) -> rusqlite::Result<GameRow> {
+pub(crate) fn create_game(conn: &Connection, user_id: i64, key: &GameKey, name: &str) -> rusqlite::Result<GameRow> {
     let now = UnixMillis::now().0;
     conn.execute(
         "INSERT INTO games (user_id, key, name, created_at_ms, updated_at_ms) VALUES (?1, ?2, ?3, ?4, ?4)",
@@ -143,10 +148,11 @@ pub fn game_summary(conn: &Connection, game: &GameRow) -> rusqlite::Result<GameS
         Some(id) => snapshot_summary(conn, game, &id)?,
         None => None,
     };
-    let snapshot_count: i64 =
-        conn.query_row("SELECT COUNT(*) FROM snapshots WHERE game_id = ?1", [game.id], |row| {
-            row.get(0)
-        })?;
+    let snapshot_count: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM snapshots WHERE game_id = ?1 AND deleted_at_ms IS NULL",
+        [game.id],
+        |row| row.get(0),
+    )?;
     Ok(GameSummary {
         key: game.key.clone(),
         name: game.name.clone(),
@@ -162,7 +168,9 @@ pub fn game_summary(conn: &Connection, game: &GameRow) -> rusqlite::Result<GameS
 }
 
 pub fn list_games(conn: &Connection, user_id: i64) -> rusqlite::Result<Vec<GameSummary>> {
-    let mut statement = conn.prepare(&format!("SELECT {GAME_COLUMNS} FROM games g WHERE g.user_id = ?1"))?;
+    let mut statement = conn.prepare(&format!(
+        "SELECT {GAME_COLUMNS} FROM games g WHERE g.user_id = ?1 AND g.deleted_at_ms IS NULL"
+    ))?;
     let games = statement
         .query_map([user_id], game_from_row)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -179,14 +187,36 @@ pub fn list_games(conn: &Connection, user_id: i64) -> rusqlite::Result<Vec<GameS
     Ok(summaries)
 }
 
+pub fn aliases_of(conn: &Connection, game_id: i64) -> rusqlite::Result<BTreeSet<String>> {
+    let mut statement = conn.prepare_cached("SELECT alias FROM game_aliases WHERE game_id = ?1")?;
+    statement.query_map([game_id], |row| row.get(0))?.collect()
+}
+
+/// Un appareil n'a pas le droit de faire perdre une version : ni rétention réduite, ni alias retiré.
 pub fn update_game(
     conn: &mut Connection,
     game: &GameRow,
-    user_id: i64,
+    principal: Principal,
     update: UpdateGameRequest,
 ) -> ApiResult<GameSummary> {
+    let user_id = principal.user_id();
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let now = UnixMillis::now().0;
+    if let Principal::Device(_) = principal {
+        if update.keep_last.is_some() {
+            return Err(ApiError::forbidden(
+                "la rétention se règle dans l'interface web du serveur",
+            ));
+        }
+        if let Some(aliases) = &update.aliases {
+            let wanted: BTreeSet<String> = aliases.iter().map(ToString::to_string).collect();
+            if !aliases_of(&tx, game.id)?.is_subset(&wanted) {
+                return Err(ApiError::forbidden(
+                    "un appareil peut ajouter des alias, pas en retirer",
+                ));
+            }
+        }
+    }
     if let Some(name) = &update.name {
         let name = clean_display_name(name).ok_or_else(|| ApiError::bad_request("nom de jeu invalide"))?;
         tx.execute(
@@ -223,14 +253,14 @@ pub fn update_game(
         }
     }
     if let Some(keep_last) = update.keep_last {
-        if keep_last == 0 {
-            return Err(ApiError::bad_request("keep_last : au moins 1"));
+        if !(1..=retention::MAX_KEEP_LAST).contains(&keep_last) {
+            return Err(ApiError::bad_request(format!(
+                "keep_last : entre 1 et {}",
+                retention::MAX_KEEP_LAST
+            )));
         }
-        tx.execute(
-            "UPDATE games SET keep_last = ?1, updated_at_ms = ?2 WHERE id = ?3",
-            params![keep_last, now, game.id],
-        )?;
-        apply_retention(&tx, game.id, keep_last)?;
+        retention::set_game_keep_last(&tx, game.id, keep_last)?;
+        retention::apply(&tx, game.id, UnixMillis::now())?;
     }
     if let Some(needs_review) = update.needs_review {
         tx.execute(
@@ -248,11 +278,12 @@ pub fn update_game(
     Ok(summary)
 }
 
-const SNAPSHOT_COLUMNS: &str = "s.id, s.seq, s.parent, s.device_id, d.name, s.created_at_ms, s.captured_at_ms, \
+pub(crate) const SNAPSHOT_COLUMNS: &str = "s.id, s.seq, s.parent, s.device_id, d.name, s.created_at_ms, s.captured_at_ms, \
      s.reason, s.file_count, s.total_size, s.manifest_sha256, s.pinned, s.label";
-const SNAPSHOT_FROM: &str = "FROM snapshots s LEFT JOIN devices d ON d.id = s.device_id AND d.revoked_at_ms IS NULL";
+pub(crate) const SNAPSHOT_FROM: &str =
+    "FROM snapshots s LEFT JOIN devices d ON d.id = s.device_id AND d.revoked_at_ms IS NULL";
 
-fn snapshot_from_row(row: &Row<'_>, game: &GameKey) -> rusqlite::Result<SnapshotSummary> {
+pub(crate) fn snapshot_from_row(row: &Row<'_>, game: &GameKey) -> rusqlite::Result<SnapshotSummary> {
     let parent: Option<String> = row.get(2)?;
     let reason: String = row.get(7)?;
     Ok(SnapshotSummary {
@@ -279,7 +310,9 @@ pub fn snapshot_summary(
     id: &SnapshotId,
 ) -> rusqlite::Result<Option<SnapshotSummary>> {
     conn.query_row(
-        &format!("SELECT {SNAPSHOT_COLUMNS} {SNAPSHOT_FROM} WHERE s.game_id = ?1 AND s.id = ?2"),
+        &format!(
+            "SELECT {SNAPSHOT_COLUMNS} {SNAPSHOT_FROM} WHERE s.game_id = ?1 AND s.id = ?2 AND s.deleted_at_ms IS NULL"
+        ),
         params![game.id, id.to_string()],
         |row| snapshot_from_row(row, &game.key),
     )
@@ -293,7 +326,8 @@ pub fn list_snapshots(
     before_seq: Option<u64>,
 ) -> rusqlite::Result<Vec<SnapshotSummary>> {
     let mut statement = conn.prepare(&format!(
-        "SELECT {SNAPSHOT_COLUMNS} {SNAPSHOT_FROM} WHERE s.game_id = ?1 AND s.seq < ?2 ORDER BY s.seq DESC LIMIT ?3"
+        "SELECT {SNAPSHOT_COLUMNS} {SNAPSHOT_FROM} WHERE s.game_id = ?1 AND s.seq < ?2 AND s.deleted_at_ms IS NULL \
+         ORDER BY s.seq DESC LIMIT ?3"
     ))?;
     let before = before_seq.map_or(i64::MAX, to_i64);
     statement
@@ -301,20 +335,49 @@ pub fn list_snapshots(
         .collect()
 }
 
+pub fn pinned_by_text(principal: Principal) -> String {
+    match principal {
+        Principal::Admin => "admin".into(),
+        Principal::Device(device) => device.id.to_string(),
+    }
+}
+
 pub fn update_snapshot(
     conn: &Connection,
     game: &GameRow,
     id: &SnapshotId,
+    principal: Principal,
     update: &UpdateSnapshotRequest,
 ) -> ApiResult<SnapshotSummary> {
-    if snapshot_summary(conn, game, id)?.is_none() {
+    let Some(current) = snapshot_summary(conn, game, id)? else {
         return Err(ApiError::not_found("version inconnue"));
-    }
-    if let Some(pinned) = update.pinned {
-        conn.execute(
-            "UPDATE snapshots SET pinned = ?1 WHERE id = ?2",
-            params![pinned, id.to_string()],
-        )?;
+    };
+    match update.pinned {
+        Some(true) if !current.pinned => {
+            conn.execute(
+                "UPDATE snapshots SET pinned = 1, pinned_by = ?1 WHERE id = ?2",
+                params![pinned_by_text(principal), id.to_string()],
+            )?;
+        }
+        Some(false) if current.pinned => {
+            if let Principal::Device(device) = principal {
+                let pinned_by: Option<String> = conn.query_row(
+                    "SELECT pinned_by FROM snapshots WHERE id = ?1",
+                    [id.to_string()],
+                    |row| row.get(0),
+                )?;
+                if pinned_by.as_deref() != Some(device.id.to_string().as_str()) {
+                    return Err(ApiError::forbidden(
+                        "seul l'appareil qui l'a épinglée, ou l'interface web, peut désépingler cette version",
+                    ));
+                }
+            }
+            conn.execute(
+                "UPDATE snapshots SET pinned = 0, pinned_by = NULL WHERE id = ?1",
+                [id.to_string()],
+            )?;
+        }
+        _ => {}
     }
     if let Some(label) = &update.label {
         let label = label.trim();
@@ -331,58 +394,6 @@ pub fn update_snapshot(
     snapshot_summary(conn, game, id)?.ok_or_else(|| ApiError::not_found("version inconnue"))
 }
 
-pub fn retention_victims(snapshots: &[(String, u64, bool)], head: Option<&str>, keep_last: u32) -> Vec<String> {
-    let mut sorted: Vec<&(String, u64, bool)> = snapshots.iter().collect();
-    sorted.sort_by_key(|a| std::cmp::Reverse(a.1));
-    sorted
-        .into_iter()
-        .enumerate()
-        .filter(|(rank, (id, _, pinned))| *rank >= keep_last as usize && !*pinned && Some(id.as_str()) != head)
-        .map(|(_, (id, _, _))| id.clone())
-        .collect()
-}
-
-/// Les blobs devenus orphelins partent au prochain ménage.
-pub fn apply_retention(conn: &Connection, game_id: i64, keep_last: u32) -> rusqlite::Result<usize> {
-    let head: Option<String> =
-        conn.query_row("SELECT head_snapshot_id FROM games WHERE id = ?1", [game_id], |row| {
-            row.get(0)
-        })?;
-    let mut statement = conn.prepare_cached("SELECT id, seq, pinned FROM snapshots WHERE game_id = ?1")?;
-    let snapshots = statement
-        .query_map([game_id], |row| Ok((row.get(0)?, to_u64(row.get(1)?), row.get(2)?)))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    let victims = retention_victims(&snapshots, head.as_deref(), keep_last);
-    for id in &victims {
-        conn.execute("DELETE FROM snapshots WHERE id = ?1", [id])?;
-    }
-    if !victims.is_empty() {
-        tracing::info!(
-            "rétention : {} version(s) supprimée(s) (jeu n° {game_id})",
-            victims.len()
-        );
-    }
-    Ok(victims.len())
-}
-
-pub fn apply_retention_all(conn: &mut Connection) -> rusqlite::Result<usize> {
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let default = default_keep_last(&tx)?;
-    let games: Vec<(i64, Option<i64>)> = {
-        let mut statement = tx.prepare("SELECT id, keep_last FROM games")?;
-        statement
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
-            .collect::<rusqlite::Result<_>>()?
-    };
-    let mut deleted = 0;
-    for (id, keep_last) in games {
-        let keep_last = keep_last.and_then(|n| u32::try_from(n).ok()).unwrap_or(default);
-        deleted += apply_retention(&tx, id, keep_last)?;
-    }
-    tx.commit()?;
-    Ok(deleted)
-}
-
 pub fn validate_commit(request: &CreateSnapshotRequest) -> ApiResult<()> {
     if request.reason == SnapshotReason::Unknown {
         return Err(ApiError::new(
@@ -397,6 +408,15 @@ pub fn validate_commit(request: &CreateSnapshotRequest) -> ApiResult<()> {
         return Err(ApiError::new(api::ErrorCode::InvalidManifest, "nom de jeu invalide"));
     }
     Ok(())
+}
+
+#[derive(Debug, Clone)]
+pub struct Committed {
+    pub response: CreateSnapshotResponse,
+    pub game_name: String,
+    pub head_changed: bool,
+    pub review_changed: bool,
+    pub conflict: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -433,7 +453,7 @@ pub fn commit_snapshot(
     device: DeviceId,
     key: &GameKey,
     request: CreateSnapshotRequest,
-) -> ApiResult<CreateSnapshotResponse> {
+) -> ApiResult<Committed> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
 
     let mut sizes: BTreeMap<Sha256, u64> = BTreeMap::new();
@@ -519,9 +539,14 @@ pub fn commit_snapshot(
     })?;
     insert_blob(&tx, &manifest_hash, stored)?;
 
+    let conflict_with = (marks_review && becomes_head)
+        .then_some(game.head)
+        .flatten()
+        .map(|id| id.to_string());
     tx.execute(
         "INSERT INTO snapshots (id, game_id, seq, parent, device_id, created_at_ms, captured_at_ms, reason, \
-         file_count, total_size, manifest_sha256) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+         file_count, total_size, manifest_sha256, conflict_with) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
         params![
             manifest.id.to_string(),
             game.id,
@@ -534,6 +559,7 @@ pub fn commit_snapshot(
             to_i64(manifest.file_count() as u64),
             to_i64(manifest.total_size()),
             manifest_hash.to_hex(),
+            conflict_with,
         ],
     )?;
     {
@@ -556,11 +582,7 @@ pub fn commit_snapshot(
             game.id
         ],
     )?;
-    let keep_last = match game.keep_last {
-        Some(n) => n,
-        None => default_keep_last(&tx)?,
-    };
-    apply_retention(&tx, game.id, keep_last)?;
+    retention::apply_after_upload(&tx, game.id, now)?;
     let snapshot = snapshot_summary(&tx, &game, &manifest.id)?
         .ok_or_else(|| ApiError::internal("commit", "version introuvable après insertion"))?;
     tx.commit()?;
@@ -572,10 +594,16 @@ pub fn commit_snapshot(
         manifest.reason,
         if becomes_head { "" } else { ", pas la version actuelle" }
     );
-    Ok(CreateSnapshotResponse {
-        snapshot,
-        head: head.unwrap_or(manifest.id),
-        needs_review,
+    Ok(Committed {
+        response: CreateSnapshotResponse {
+            snapshot,
+            head: head.unwrap_or(manifest.id),
+            needs_review,
+        },
+        game_name: game.name,
+        head_changed: becomes_head,
+        review_changed: needs_review != game.needs_review,
+        conflict: marks_review,
     })
 }
 
@@ -679,18 +707,6 @@ mod tests {
         assert_eq!(decide(Conflict, Some(id(1)), Some(id(2))), accept(true, true));
         assert_eq!(decide(PreRestore, Some(id(1)), Some(id(2))), accept(false, false));
         assert_eq!(decide(PreRestore, Some(id(2)), Some(id(2))), accept(true, false));
-    }
-
-    #[test]
-    fn retention_keeps_recent_pinned_and_head() {
-        let snapshots: Vec<(String, u64, bool)> = (1..=6).map(|seq| (format!("s{seq}"), seq, seq == 2)).collect();
-        let mut victims = retention_victims(&snapshots, Some("s6"), 3);
-        victims.sort();
-        assert_eq!(victims, vec!["s1", "s3"]);
-        let mut victims = retention_victims(&snapshots, Some("s1"), 2);
-        victims.sort();
-        assert_eq!(victims, vec!["s3", "s4"]);
-        assert!(retention_victims(&snapshots, None, 10).is_empty());
     }
 
     #[test]

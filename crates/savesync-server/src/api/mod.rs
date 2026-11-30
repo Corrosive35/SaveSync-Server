@@ -17,7 +17,9 @@ use crate::state::AppState;
 pub mod admin;
 pub mod blobs;
 pub mod devices;
+pub mod events;
 pub mod games;
+pub mod manage;
 pub mod pairing;
 pub mod server;
 pub mod snapshots;
@@ -55,11 +57,34 @@ pub fn router(state: AppState) -> Router {
         )
         .route(routes::GAME_SNAPSHOT, get(snapshots::get_one).patch(snapshots::update))
         .route(routes::GAME_SNAPSHOT_ZIP, get(snapshots::zip))
+        .route(routes::GAME_SNAPSHOT_DIFF, get(snapshots::diff))
+        .route(routes::EVENTS, get(events::stream))
+        .route(server::METRICS, get(server::metrics))
         .route(admin::LOGIN, post(admin::login))
         .route(admin::LOGOUT, post(admin::logout))
         .route(admin::STATUS, get(admin::status))
         .route(admin::SETTINGS, put(admin::update_settings))
         .route(admin::GC, post(admin::run_gc))
+        .route(manage::TRASH, get(manage::trash_list))
+        .route(manage::TRASH_GAME, delete(manage::purge_game))
+        .route(manage::TRASH_GAME_RESTORE, post(manage::restore_game))
+        .route(manage::TRASH_SNAPSHOT, delete(manage::purge_snapshot))
+        .route(manage::TRASH_SNAPSHOT_RESTORE, post(manage::restore_snapshot))
+        .route(manage::GAME, delete(manage::delete_game))
+        .route(manage::GAME_SNAPSHOT, delete(manage::delete_snapshot))
+        .route(manage::GAME_MERGE, post(manage::merge_game))
+        .route(manage::AUDIT, get(manage::audit_list))
+        .route(
+            manage::NOTIFICATIONS,
+            get(manage::notifications).put(manage::update_notifications),
+        )
+        .route(manage::NOTIFICATIONS_TEST, post(manage::test_notifications))
+        .route(
+            manage::INTEGRITY,
+            get(manage::integrity_status).post(manage::integrity_run),
+        )
+        .route(manage::EXPORT_READABLE, get(manage::export_readable))
+        .route(manage::EXPORT_ARCHIVE, get(manage::export_archive))
         .merge(web::routes())
         .fallback(not_found)
         .layer(DefaultBodyLimit::max(JSON_BODY_LIMIT))

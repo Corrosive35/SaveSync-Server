@@ -8,6 +8,8 @@ installation. Il fonctionne dans un conteneur Docker (amd64 et arm64), avec Unra
 
 > **État : version 0.1.0, première version publiée, à l'essai.** Image : `ghcr.io/corrosive35/savesync-server`
 > (amd64, arm64). L'app [SaveSync](https://github.com/Corrosive35/SaveSync) 0.1.0 s'y relie, sauvegarde et restaure.
+> Cette page décrit la branche principale, qui prépare la V1 : la corbeille, l'historique complet, les
+> notifications, le contrôle d'intégrité et l'export ne sont pas encore dans l'image publiée.
 
 ## Fonctionnalités
 
@@ -19,8 +21,24 @@ installation. Il fonctionne dans un conteneur Docker (amd64 et arm64), avec Unra
 - **Appairage sécurisé** : chaque nouvel appareil affiche un code à 6 chiffres, à comparer puis autoriser dans
   l'interface web. Le code est lié au certificat du serveur, ce qui déjoue un faux serveur sur le réseau.
 - **HTTPS dès l'installation** : certificat auto-signé créé au premier démarrage (ou le vôtre).
-- **Interface web** en français : état et espace utilisé, appareils, jeux et versions (épingler, télécharger en ZIP),
-  nombre de versions à garder.
+- **Rétention par paliers** : les 20 dernières versions de chaque jeu, plus une par jour sur 7 jours et une par
+  semaine sur 8 semaines (réglable). La version actuelle, les versions épinglées et les deux parties d'un jeu
+  « À vérifier » ne sont jamais supprimées.
+- **Appareils en ajout seul** : un appareil relié envoie des versions, les épingle et les étiquette, mais ne peut rien
+  supprimer. Seule l'interface web supprime, et tout passe d'abord par une **corbeille de 30 jours**, restaurable.
+  Un rançongiciel sur un PC ne peut donc pas effacer l'historique.
+- **Interface web** en français : état et espace utilisé, appareils, historique de chaque jeu, **différences entre deux
+  versions** (fichiers ajoutés, modifiés, supprimés), téléchargement en ZIP, renommer un jeu, **fusionner** deux jeux
+  (un jeu non-Steam vu sous deux noms), corbeille, journal des actions, réglages.
+- **Événements en direct** (`/api/v1/events`) : l'interface web et les apps sont prévenues d'une nouvelle version ou
+  d'un nouvel appareil sans interroger le serveur en boucle.
+- **Notifications** par ntfy, Discord ou Gotify : deux parties différentes, disque presque plein, appareil muet depuis
+  longtemps, fichier abîmé. Bouton « Envoyer un test ».
+- **Contrôle d'intégrité** planifié (chaque semaine par défaut) : chaque fichier est relu et son empreinte vérifiée.
+- **Export** : un ZIP lisible sans SaveSync (dernière version de chaque jeu, rangée en dossiers) et une archive complète
+  pour changer de serveur.
+- **Journal des actions** : connexions, appareils autorisés ou retirés, suppressions, restaurations, réglages.
+- **Métriques Prometheus** (`/metrics`), désactivées par défaut.
 - **Garde-fous** contre la perte de données (voir plus bas).
 
 ## Installer avec Docker
@@ -71,7 +89,15 @@ docker exec savesync /usr/local/bin/savesync-server reset-admin-key
 - Il refuse les nouveaux envois (HTTP 507) quand il reste moins de `SAVESYNC_MIN_FREE_MB` sur le disque des données.
 - Une copie de la base est faite chaque jour, si elle a changé, dans `/data/backups`. Le disque des sauvegardes
   contient ainsi de quoi tout reconstruire si le cache est perdu.
-- Rien n'est écrit sur le disque quand personne ne se sert du serveur : les disques peuvent se mettre en veille.
+- Rien n'est écrit sur le disque quand personne ne se sert du serveur : les disques peuvent se mettre en veille. Une
+  app connectée au flux d'événements n'écrit rien non plus.
+- Une suppression faite dans l'interface web passe par la corbeille (30 jours). Un appareil ne peut ni supprimer une
+  version, ni réduire la rétention, ni désépingler une version épinglée par un autre. Un appareil retiré perd aussitôt
+  son flux d'événements.
+- Les adresses et jetons des notifications sont gardés en clair dans la base (et donc dans ses copies de
+  `/data/backups`) : protégez l'accès à `/data` comme celui des sauvegardes elles-mêmes.
+- Le contrôle d'intégrité met de côté un fichier abîmé (`/data/quarantine`) et le retire de l'index : le prochain
+  envoi d'un appareil qui l'a encore le remplace. Le résultat s'affiche dans l'interface web et part en notification.
 
 ## Variables d'environnement
 
@@ -91,10 +117,60 @@ docker exec savesync /usr/local/bin/savesync-server reset-admin-key
 | `SAVESYNC_MAX_FILE_MB` | `16384` | Taille maximale d'un fichier envoyé |
 | `SAVESYNC_GC_INTERVAL_HOURS` | `24` | Intervalle du ménage et de la copie de la base |
 | `SAVESYNC_GC_GRACE_HOURS` | `24` | Âge minimal d'un fichier inutilisé avant sa suppression |
+| `SAVESYNC_METRICS_TOKEN` | — | Active `/metrics` (Prometheus), protégé par ce jeton (16 caractères au moins) |
 | `SAVESYNC_ALLOW_UNMOUNTED` | `false` | Accepte des dossiers non montés (développement hors conteneur) |
 | `SAVESYNC_LOG` | `info` | Niveau du journal : `warn`, `info` ou `debug` |
 
-Commandes du binaire : `savesync-server [healthcheck | reset-admin-key | version]`.
+Commandes du binaire : `savesync-server [healthcheck | reset-admin-key | export <fichier.zip> | import <fichier.zip> |
+version]`.
+
+La rétention par paliers, les notifications et le contrôle d'intégrité se règlent dans l'interface web (onglet
+« Réglages »).
+
+## Notifications
+
+Dans « Réglages », renseignez un ou plusieurs services, puis cliquez sur **Envoyer un test** :
+
+- **ntfy** : l'adresse du sujet (`https://ntfy.sh/mon-sujet`, ou votre serveur ntfy), et un jeton d'accès si le sujet
+  est protégé ;
+- **Discord** : l'adresse du webhook du salon (Paramètres du salon > Intégrations > Webhooks) ;
+- **Gotify** : l'adresse de votre serveur Gotify et le jeton d'une application.
+
+Les adresses et jetons ne sont jamais réaffichés ni écrits dans le journal. Les envois abandonnent au bout de
+10 secondes ; une même alerte n'est pas répétée avant 24 heures. Un service sur le réseau local en HTTPS doit avoir un
+certificat reconnu (sinon, utilisez son adresse `http://`).
+
+## Prometheus
+
+Avec `SAVESYNC_METRICS_TOKEN` défini, `/metrics` donne le nombre de jeux, de versions, d'appareils, l'espace utilisé,
+le résultat du dernier contrôle d'intégrité, etc. Exemple de configuration :
+
+```yaml
+scrape_configs:
+  - job_name: savesync
+    scheme: https
+    tls_config: { insecure_skip_verify: true }   # certificat auto-signé
+    authorization: { credentials: "<jeton>" }
+    static_configs: [{ targets: ["tower:7420"] }]
+```
+
+## Changer de serveur
+
+1. Sur l'ancien serveur : interface web > Réglages > Exporter > **Archive complète** (ou
+   `docker exec savesync /usr/local/bin/savesync-server export /data/archive.zip`).
+2. Installez le nouveau serveur, copiez l'archive dans son dossier de sauvegardes, puis, avant d'y relier le moindre
+   appareil :
+
+   ```bash
+   docker exec savesync /usr/local/bin/savesync-server import /data/archive.zip
+   ```
+
+   Chaque fichier est vérifié par son empreinte SHA-256 ; une archive abîmée ou modifiée est refusée sans rien écrire
+   dans la base. La corbeille et le journal ne sont pas repris.
+3. Reliez à nouveau chaque appareil (le certificat du nouveau serveur est différent).
+
+Le **ZIP lisible** (dernière version de chaque jeu) s'ouvre sans SaveSync : chaque jeu a son dossier, le premier
+niveau indique l'emplacement d'origine (`winAppData` = `%APPDATA%`, etc., détaillé dans `LISEZMOI.txt`).
 
 ## Construire l'image
 
@@ -112,8 +188,11 @@ Binaire statique (musl) dans une image vide, exécuté en `99:100`, avec un cont
   renommage. Une coupure ne laisse jamais de fichier abîmé visible ; les restes sont supprimés au démarrage suivant.
 - La liste des fichiers de chaque version est elle aussi rangée dans `/data/blobs` : la base SQLite n'est qu'un
   index. Vérifier un fichier sans SaveSync : `zstd -dc <fichier> | sha256sum`.
-- Rétention : les N dernières versions de chaque jeu (20 par défaut), plus la version actuelle et les versions
-  épinglées, qui ne sont jamais supprimées.
+- Rétention : les N dernières versions de chaque jeu (20 par défaut), plus la plus récente de chaque jour (7 jours) et
+  de chaque semaine (8 semaines, du lundi au dimanche, en UTC). La version actuelle, les versions épinglées et, tant
+  que le jeu est « À vérifier », les deux parties en conflit ne sont jamais supprimées. Une version de moins d'un jour
+  écartée à la suite d'un envoi passe par la corbeille (une rafale d'envois ne peut pas effacer la journée) ; sinon,
+  la rétention supprime directement.
 
 ## Développer
 

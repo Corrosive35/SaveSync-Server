@@ -49,6 +49,7 @@ pub struct RunningServer {
 
 impl RunningServer {
     pub async fn shutdown(self) -> io::Result<()> {
+        self.state.events.close();
         let _ = self.shutdown.send(true);
         let served = self.serve.await.map_err(io::Error::other)?;
         let _ = self.maintenance.await;
@@ -105,7 +106,7 @@ fn check_volumes(config: &Config) -> Result<(), StartError> {
         && mount.is_fuse()
     {
         tracing::warn!(
-            "la base ({}) est sur un système de fichiers FUSE ({}) : sous Unraid, range-la sur le cache \
+            "la base ({}) est sur un système de fichiers FUSE ({}) : sous Unraid, rangez-la sur le cache \
              (/mnt/cache/appdata/…) via SAVESYNC_DB_PATH, pas sous /mnt/user",
             config.db_path.display(),
             mount.fs_type

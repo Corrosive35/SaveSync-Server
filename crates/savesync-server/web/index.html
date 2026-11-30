@@ -13,6 +13,13 @@
     <div class="brand"><img src="/icon.svg" alt="" width="28" height="28"> <span>SaveSync</span> <span id="server-name" class="muted"></span></div>
     <button id="logout" class="link" hidden>Se déconnecter</button>
   </header>
+  <nav id="tabs" class="tabs" hidden>
+    <a href="#accueil" data-view="accueil">Accueil</a>
+    <a href="#jeux" data-view="jeux">Jeux</a>
+    <a href="#corbeille" data-view="corbeille">Corbeille <span id="trash-count" class="count" hidden></span></a>
+    <a href="#journal" data-view="journal">Journal</a>
+    <a href="#reglages" data-view="reglages">Réglages</a>
+  </nav>
 
   <main>
     <section id="login" class="card narrow" hidden>
@@ -28,53 +35,220 @@
     </section>
 
     <div id="app" hidden>
-      <section id="requests-card" class="card attention" hidden>
-        <h2>Nouvel appareil à relier</h2>
-        <p class="muted">Vérifiez que le code est <strong>le même</strong> que celui affiché sur l'appareil avant
-          d'autoriser.</p>
-        <ul id="requests" class="list"></ul>
-      </section>
+      <div id="view-accueil" class="view">
+        <section id="requests-card" class="card attention" hidden>
+          <h2>Nouvel appareil à relier</h2>
+          <p class="muted">Vérifiez que le code est <strong>le même</strong> que celui affiché sur l'appareil avant
+            d'autoriser.</p>
+          <ul id="requests" class="list"></ul>
+        </section>
 
-      <section class="card">
-        <h2>État</h2>
-        <div id="status" class="stats"></div>
-        <div id="space" class="space" hidden>
-          <div class="bar"><div id="space-used"></div></div>
-          <p id="space-text" class="muted small"></p>
-        </div>
-      </section>
+        <section id="alerts" class="card danger-card" hidden></section>
 
-      <section class="card">
-        <h2>Jeux</h2>
-        <p id="games-empty" class="muted" hidden>Aucune sauvegarde pour l'instant. Installez SaveSync sur un PC ou un
-          Steam Deck et reliez-le à ce serveur.</p>
-        <ul id="games" class="list games"></ul>
-      </section>
+        <section class="card">
+          <h2>État</h2>
+          <div id="status" class="stats"></div>
+          <div id="space" class="space" hidden>
+            <div class="bar"><div id="space-used"></div></div>
+            <p id="space-text" class="muted small"></p>
+          </div>
+          <p id="integrity-summary" class="small"></p>
+        </section>
 
-      <section class="card">
-        <h2>Appareils</h2>
-        <p id="devices-empty" class="muted" hidden>Aucun appareil relié. Lancez SaveSync sur l'appareil : sa demande
-          apparaîtra ici.</p>
-        <ul id="devices" class="list"></ul>
-      </section>
+        <section class="card">
+          <h2>Appareils</h2>
+          <p id="devices-empty" class="muted" hidden>Aucun appareil relié. Lancez SaveSync sur l'appareil : sa demande
+            apparaîtra ici.</p>
+          <ul id="devices" class="list"></ul>
+          <p class="muted small">Un appareil relié peut envoyer des versions, les épingler et les étiqueter, mais jamais
+            en supprimer : seule cette interface le peut, et tout passe d'abord par la corbeille.</p>
+        </section>
+      </div>
 
-      <section class="card">
-        <h2>Réglages</h2>
-        <form id="settings-form" class="inline">
-          <label for="keep-last">Nombre de versions à garder par jeu</label>
-          <input id="keep-last" type="number" min="1" max="1000" required>
-          <button type="submit">Enregistrer</button>
-        </form>
-        <p class="muted small">La version actuelle de chaque jeu et les versions épinglées sont toujours gardées.</p>
-        <p id="settings-message" class="small" hidden></p>
-      </section>
+      <div id="view-jeux" class="view" hidden>
+        <section id="games-card" class="card">
+          <div class="card-head">
+            <h2>Jeux</h2>
+            <input id="games-filter" type="search" placeholder="Rechercher un jeu" aria-label="Rechercher un jeu">
+          </div>
+          <p id="games-empty" class="muted" hidden>Aucune sauvegarde pour l'instant. Installez SaveSync sur un PC ou un
+            Steam Deck et reliez-le à ce serveur.</p>
+          <ul id="games" class="list games"></ul>
+        </section>
 
-      <details class="card">
-        <summary>Avancé</summary>
-        <dl id="advanced" class="advanced"></dl>
-      </details>
+        <section id="game" class="card" hidden>
+          <a href="#jeux" class="back">← Tous les jeux</a>
+          <div class="game-title">
+            <h2 id="game-name"></h2>
+            <span id="game-review" class="badge warn" hidden>À vérifier</span>
+          </div>
+          <p id="game-meta" class="muted small"></p>
+          <div class="actions wrap">
+            <button id="game-reviewed" type="button" hidden>C'est vérifié</button>
+            <button id="game-rename" type="button">Renommer</button>
+            <button id="game-merge" type="button">Fusionner avec un autre jeu</button>
+            <button id="game-delete" type="button" class="danger">Supprimer le jeu</button>
+          </div>
+          <form id="rename-form" class="panel" hidden>
+            <label for="rename-input">Nouveau nom</label>
+            <div class="row">
+              <input id="rename-input" maxlength="200" required>
+              <button type="submit" class="primary">Renommer</button>
+              <button type="button" class="link" data-close>Annuler</button>
+            </div>
+          </form>
+          <form id="merge-form" class="panel" hidden>
+            <label for="merge-target">Rattacher les versions de ce jeu à</label>
+            <div class="row">
+              <select id="merge-target" required></select>
+              <button type="submit" class="primary">Fusionner</button>
+              <button type="button" class="link" data-close>Annuler</button>
+            </div>
+            <p class="muted small">Pour un même jeu vu sous deux noms (par exemple un jeu non-Steam sur deux appareils).
+              Toutes les versions sont gardées et rangées par date ; le nom de ce jeu devient un autre nom du jeu choisi
+              et sa version actuelle est épinglée. La rétention s'applique ensuite à l'ensemble.</p>
+          </form>
+
+          <h3>Comparer deux versions</h3>
+          <form id="compare-form" class="row compare">
+            <select id="compare-base" aria-label="Version de départ"></select>
+            <span class="muted">→</span>
+            <select id="compare-target" aria-label="Version d'arrivée"></select>
+            <button type="submit">Comparer</button>
+          </form>
+          <div id="diff" class="diff" hidden></div>
+
+          <h3>Versions</h3>
+          <ul id="versions" class="list versions"></ul>
+          <button id="versions-more" type="button" class="link" hidden>Voir les versions plus anciennes</button>
+        </section>
+      </div>
+
+      <div id="view-corbeille" class="view" hidden>
+        <section class="card">
+          <h2>Corbeille</h2>
+          <p id="trash-intro" class="muted"></p>
+          <p id="trash-empty" class="muted" hidden>La corbeille est vide.</p>
+          <h3 id="trash-games-title" hidden>Jeux</h3>
+          <ul id="trash-games" class="list"></ul>
+          <h3 id="trash-versions-title" hidden>Versions</h3>
+          <ul id="trash-versions" class="list"></ul>
+        </section>
+      </div>
+
+      <div id="view-journal" class="view" hidden>
+        <section class="card">
+          <h2>Journal</h2>
+          <p class="muted small">Connexions, appareils, suppressions, restaurations et réglages, du plus récent au plus
+            ancien.</p>
+          <ul id="audit" class="list audit"></ul>
+          <button id="audit-more" type="button" class="link" hidden>Voir plus</button>
+        </section>
+      </div>
+
+      <div id="view-reglages" class="view" hidden>
+        <section class="card">
+          <h2>Versions à garder</h2>
+          <form id="retention-form" class="settings">
+            <label for="keep-last">Dernières versions de chaque jeu</label>
+            <input id="keep-last" type="number" min="1" max="1000" required>
+            <label for="keep-daily">Plus une par jour, sur (jours)</label>
+            <input id="keep-daily" type="number" min="0" max="366" required>
+            <label for="keep-weekly">Plus une par semaine, sur (semaines)</label>
+            <input id="keep-weekly" type="number" min="0" max="520" required>
+            <div class="settings-actions"><button type="submit" class="primary">Enregistrer</button></div>
+          </form>
+          <p class="muted small">Ne sont jamais supprimées : la version actuelle de chaque jeu, les versions épinglées,
+            et les deux parties d'un jeu « À vérifier ». Une version de moins d'un jour écartée après un envoi passe
+            par la corbeille. 0 désactive un palier.</p>
+          <p id="retention-message" class="small" hidden></p>
+        </section>
+
+        <section class="card">
+          <h2>Contrôle d'intégrité</h2>
+          <p class="muted small">Le serveur relit chaque fichier et vérifie son empreinte. Un fichier abîmé est mis de
+            côté, puis redemandé au prochain envoi d'un appareil qui l'a encore.</p>
+          <form id="integrity-form" class="row">
+            <label for="integrity-schedule">Contrôle automatique</label>
+            <select id="integrity-schedule">
+              <option value="off">Désactivé</option>
+              <option value="weekly">Chaque semaine</option>
+              <option value="monthly">Chaque mois</option>
+            </select>
+            <button type="button" id="integrity-run">Lancer maintenant</button>
+          </form>
+          <div id="integrity-progress" class="space" hidden>
+            <div class="bar"><div id="integrity-bar"></div></div>
+          </div>
+          <p id="integrity-last" class="small"></p>
+          <ul id="integrity-problems" class="list compact"></ul>
+        </section>
+
+        <section class="card">
+          <h2>Notifications</h2>
+          <p class="muted small">Le serveur prévient seulement quand il faut agir. Les adresses et jetons enregistrés ne
+            sont plus jamais réaffichés ; laissez un champ vide pour le garder tel quel.</p>
+          <form id="notify-form">
+            <fieldset class="service" data-service="ntfy">
+              <legend>ntfy</legend>
+              <label class="check"><input type="checkbox" data-field="enabled"> Activé</label>
+              <label>Adresse du sujet <span class="muted small" data-field="address"></span>
+                <input data-field="url" type="url" placeholder="https://ntfy.sh/mon-sujet" autocomplete="off" spellcheck="false"></label>
+              <label>Jeton d'accès (facultatif) <span class="muted small" data-field="token-state"></span>
+                <input data-field="token" type="password" autocomplete="off" spellcheck="false"></label>
+              <button type="button" class="link danger" data-field="remove" hidden>Retirer ntfy</button>
+            </fieldset>
+            <fieldset class="service" data-service="discord">
+              <legend>Discord</legend>
+              <label class="check"><input type="checkbox" data-field="enabled"> Activé</label>
+              <label>Adresse du webhook <span class="muted small" data-field="address"></span>
+                <input data-field="url" type="password" placeholder="https://discord.com/api/webhooks/…" autocomplete="off" spellcheck="false"></label>
+              <button type="button" class="link danger" data-field="remove" hidden>Retirer Discord</button>
+            </fieldset>
+            <fieldset class="service" data-service="gotify">
+              <legend>Gotify</legend>
+              <label class="check"><input type="checkbox" data-field="enabled"> Activé</label>
+              <label>Adresse du serveur Gotify <span class="muted small" data-field="address"></span>
+                <input data-field="url" type="url" placeholder="https://gotify.exemple.fr" autocomplete="off" spellcheck="false"></label>
+              <label>Jeton de l'application <span class="muted small" data-field="token-state"></span>
+                <input data-field="token" type="password" autocomplete="off" spellcheck="false"></label>
+              <button type="button" class="link danger" data-field="remove" hidden>Retirer Gotify</button>
+            </fieldset>
+            <fieldset class="events">
+              <legend>Prévenir quand</legend>
+              <label class="check"><input type="checkbox" id="on-conflict"> deux appareils envoient des parties différentes</label>
+              <label class="check"><input type="checkbox" id="on-disk-low"> le disque est presque plein</label>
+              <label class="check"><input type="checkbox" id="on-integrity"> un fichier est abîmé ou absent</label>
+              <label class="check inline-number"><input type="checkbox" id="on-silent"> un appareil n'a rien envoyé depuis
+                <input id="silent-days" type="number" min="1" max="365" aria-label="Nombre de jours"> jours</label>
+            </fieldset>
+            <div class="actions wrap">
+              <button type="submit" class="primary">Enregistrer</button>
+              <button type="button" id="notify-test">Envoyer un test</button>
+            </div>
+          </form>
+          <ul id="notify-results" class="list compact"></ul>
+        </section>
+
+        <section class="card">
+          <h2>Exporter</h2>
+          <div class="actions wrap">
+            <a class="button" href="/admin/api/export/sauvegardes.zip" download>Dernières sauvegardes (ZIP lisible)</a>
+            <a class="button" href="/admin/api/export/archive.zip" download>Archive complète</a>
+          </div>
+          <p class="muted small">Le ZIP lisible contient la version actuelle de chaque jeu, rangée en dossiers, lisible
+            sans SaveSync. L'archive complète contient toutes les versions, pour passer à un autre serveur : sur le
+            nouveau, encore vide, lancez <code>savesync-server import &lt;archive.zip&gt;</code>. Chaque fichier y est
+            vérifié par son empreinte ; les appareils devront ensuite être reliés à nouveau.</p>
+        </section>
+
+        <details class="card">
+          <summary>Avancé</summary>
+          <dl id="advanced" class="advanced"></dl>
+        </details>
+      </div>
     </div>
   </main>
-  <div id="toast" class="toast" hidden></div>
+  <div id="toast" class="toast" role="status" hidden></div>
 </body>
 </html>
