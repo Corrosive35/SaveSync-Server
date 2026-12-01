@@ -4,6 +4,7 @@ description = "Contrat partagé entre l'app SaveSync et SaveSync-Server : clés 
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+license.workspace = true
 repository.workspace = true
 
 [dependencies]

@@ -6,6 +6,7 @@ members = ["crates/savesync-core", "crates/savesync-server"]
 version = "0.2.0-beta.1"
 edition = "2024"
 publish = false
+license = "PolyForm-Noncommercial-1.0.0"
 repository = "https://github.com/Corrosive35/SaveSync-Server"
 
 [workspace.dependencies]

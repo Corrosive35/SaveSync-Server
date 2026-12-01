@@ -234,3 +234,8 @@ SAVESYNC_DATA_DIR=./data SAVESYNC_ALLOW_UNMOUNTED=1 cargo run -p savesync-server
 Releasing: push a `vX.Y.Z` tag matching the version in `Cargo.toml`. The amd64 + arm64 image is then built and
 published to `ghcr.io/corrosive35/savesync-server` (`X.Y.Z`, `X.Y` and `latest`); a pre-release tag (`vX.Y.Z-beta.N`)
 publishes `X.Y.Z-beta.N` and `beta`, leaving `latest` untouched.
+
+## License
+
+SaveSync-Server is distributed under the [PolyForm Noncommercial 1.0.0](LICENSE.md) license: you may use, change
+and share it for personal or noncommercial purposes. Any commercial use requires the author's permission.
