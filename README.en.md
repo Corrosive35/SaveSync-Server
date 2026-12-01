@@ -22,6 +22,11 @@ It runs in a Docker container (amd64 and arm64), with Unraid as the main target.
   address.
 - **Secure pairing**: each new device shows a 6-digit code to compare and approve in the web interface. The code is
   bound to the server certificate, which defeats a fake server on the network.
+- **Invitation**: "Inviter un appareil" (Invite a device) in the web interface gives a 10-character code, easy to type
+  with a gamepad, and a `savesync://` link to paste or open. The device is linked without any further approval. The
+  invitation works once, expires after 24 hours and can be revoked at any time; the server only keeps a hash of it,
+  limits attempts and logs each use. The code is bound to the certificate: typed into a fake server, it is useless to
+  it.
 - **HTTPS out of the box**: a self-signed certificate is created on first start (or bring your own).
 - **Tiered retention**: the last 20 versions of each game, plus one per day over 7 days and one per week over 8 weeks
   (adjustable). The current version, pinned versions and both playthroughs of a game "To check" are never deleted.
@@ -78,7 +83,9 @@ Mounted folders must be writable by UID 99 / GID 100.
    this is expected.
 3. Log in with the key.
 4. To link a device, start SaveSync on it: its request shows up in the web interface with a code. Check that it
-   matches the one on the device, then click **Autoriser** (Approve).
+   matches the one on the device, then click **Autoriser** (Approve). Or click **Inviter un appareil** (Invite a
+   device) and, in SaveSync, choose "J'ai une invitation" (I have an invitation): type the code (server on the same
+   network) or paste the link.
 
 Lost key:
 

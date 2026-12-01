@@ -972,7 +972,10 @@ async fn revoked_access_closes_open_event_streams() {
     )
     .await;
     let mut buffer = String::new();
-    let (_, event) = next_event(&mut pc_stream, &mut buffer).await.unwrap();
+    let (_, mut event) = next_event(&mut pc_stream, &mut buffer).await.unwrap();
+    if event == ServerEvent::DevicesChanged {
+        event = next_event(&mut pc_stream, &mut buffer).await.unwrap().1;
+    }
     assert!(
         matches!(event, ServerEvent::SnapshotCreated { snapshot } if snapshot.id == v1.head),
         "les autres flux restent ouverts"
@@ -1697,7 +1700,7 @@ async fn upgrades_a_v0_1_database() {
     {
         let conn = rusqlite::Connection::open(&db_path).unwrap();
         conn.execute_batch(
-            "DROP INDEX snapshots_in_trash; DROP INDEX games_in_trash; DROP TABLE audit_log;
+            "DROP TABLE invitations; DROP INDEX snapshots_in_trash; DROP INDEX games_in_trash; DROP TABLE audit_log;
              ALTER TABLE snapshots DROP COLUMN pinned_by; ALTER TABLE snapshots DROP COLUMN conflict_with;
              ALTER TABLE snapshots DROP COLUMN deleted_at_ms; ALTER TABLE games DROP COLUMN deleted_at_ms;
              ALTER TABLE games DROP COLUMN trashed_key; ALTER TABLE games DROP COLUMN trashed_aliases;

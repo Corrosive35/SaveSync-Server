@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 use tokio::time::{Instant, interval_at};
 
-use crate::api::pairing;
+use crate::api::{invitations, pairing};
 use crate::audit::{self, Actor};
 use crate::blobs::sync_dir;
 use crate::db::{self, Db, meta_keys};
@@ -239,7 +239,7 @@ async fn cleanup(state: &AppState) -> ApiResult<()> {
     state
         .db
         .call(|conn| {
-            let removed = pairing::cleanup(conn)?;
+            let removed = pairing::cleanup(conn)? + invitations::cleanup(conn)?;
             let now = UnixMillis::now().0;
             let expired: i64 = conn.query_row(
                 "SELECT COUNT(*) FROM admin_sessions WHERE expires_at_ms <= ?1",

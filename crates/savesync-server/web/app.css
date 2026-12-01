@@ -217,6 +217,15 @@ button.link { border: none; background: none; color: var(--accent); padding: 4px
   border: 1px solid var(--line);
 }
 
+.code.big { font-size: 30px; letter-spacing: 4px; padding: 6px 14px; user-select: all; }
+.invite { background: var(--attention); border-color: var(--warn); }
+.invite-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.invite-head h3 { margin: 0; }
+.invite-code { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 12px 0 4px; }
+.invite input[readonly] { font-family: ui-monospace, Consolas, monospace; font-size: 13px; background: var(--card); }
+#invite-done { font-weight: 600; margin: 8px 0 0; }
+.invite a { color: var(--accent); }
+
 .badge {
   display: inline-block;
   font-size: 12px;

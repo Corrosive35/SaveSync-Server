@@ -19,6 +19,7 @@ pub mod blobs;
 pub mod devices;
 pub mod events;
 pub mod games;
+pub mod invitations;
 pub mod manage;
 pub mod pairing;
 pub mod server;
@@ -35,6 +36,7 @@ pub fn router(state: AppState) -> Router {
         .route(routes::PAIR, post(pairing::create))
         .route(routes::PAIR_STATUS, get(pairing::status))
         .route(routes::PAIR_CONFIRM, post(pairing::confirm))
+        .route(routes::INVITE, post(invitations::accept))
         .route(routes::PAIRING_REQUESTS, get(pairing::list))
         .route(routes::PAIRING_REQUEST_APPROVE, post(pairing::approve))
         .route(routes::PAIRING_REQUEST_REJECT, post(pairing::reject))
@@ -65,6 +67,11 @@ pub fn router(state: AppState) -> Router {
         .route(admin::STATUS, get(admin::status))
         .route(admin::SETTINGS, put(admin::update_settings))
         .route(admin::GC, post(admin::run_gc))
+        .route(
+            invitations::INVITATIONS,
+            get(invitations::list).post(invitations::create),
+        )
+        .route(invitations::INVITATION, delete(invitations::revoke))
         .route(manage::TRASH, get(manage::trash_list))
         .route(manage::TRASH_GAME, delete(manage::purge_game))
         .route(manage::TRASH_GAME_RESTORE, post(manage::restore_game))

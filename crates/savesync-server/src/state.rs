@@ -32,6 +32,7 @@ pub struct Inner {
     pub blob_gate: RwLock<()>,
     pub pair_limiter: RateLimiter,
     pub login_limiter: RateLimiter,
+    pub invite_limiter: RateLimiter,
     pub events: EventHub,
     pub notifier: Notifier,
     pub integrity: Integrity,
@@ -65,6 +66,7 @@ impl AppState {
                 blob_gate: RwLock::new(()),
                 pair_limiter: RateLimiter::new(10, Duration::from_secs(600)),
                 login_limiter: RateLimiter::new(10, Duration::from_secs(300)),
+                invite_limiter: RateLimiter::new(20, Duration::from_secs(600)),
                 events: EventHub::new(),
                 notifier: Notifier::default(),
                 integrity: Integrity::default(),
@@ -82,7 +84,7 @@ impl AppState {
             api_version: savesync_core::api::API_VERSION,
             manifest_format_version: MANIFEST_FORMAT_VERSION,
             tls_fingerprint: self.fingerprint,
-            features: vec![ServerFeature::WinRegistry],
+            features: vec![ServerFeature::WinRegistry, ServerFeature::Invitations],
         }
     }
 

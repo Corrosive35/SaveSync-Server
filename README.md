@@ -22,6 +22,11 @@ installation. Il fonctionne dans un conteneur Docker (amd64 et arm64), avec Unra
 - **Découverte automatique** : le serveur s'annonce sur le réseau local, l'app le trouve sans saisir d'adresse.
 - **Appairage sécurisé** : chaque nouvel appareil affiche un code à 6 chiffres, à comparer puis autoriser dans
   l'interface web. Le code est lié au certificat du serveur, ce qui déjoue un faux serveur sur le réseau.
+- **Invitation** : « Inviter un appareil » dans l'interface web donne un code de 10 caractères, facile à taper à la
+  manette, et un lien `savesync://` à coller ou à ouvrir. L'appareil est relié sans autre validation. L'invitation ne
+  sert qu'une fois, expire au bout de 24 h et se révoque à tout moment ; le serveur n'en garde qu'une empreinte, limite
+  les essais et note chaque usage dans le journal. Le code est lié au certificat : tapé chez un faux serveur, il ne lui
+  sert à rien.
 - **HTTPS dès l'installation** : certificat auto-signé créé au premier démarrage (ou le vôtre).
 - **Rétention par paliers** : les 20 dernières versions de chaque jeu, plus une par jour sur 7 jours et une par
   semaine sur 8 semaines (réglable). La version actuelle, les versions épinglées et les deux parties d'un jeu
@@ -80,7 +85,9 @@ Les dossiers montés doivent être accessibles en écriture par l'UID 99 / GID 1
    auto-signé : c'est normal.
 3. Connectez-vous avec la clé.
 4. Pour relier un appareil, lancez SaveSync sur celui-ci : sa demande apparaît dans l'interface web avec un code.
-   Vérifiez que c'est le même que sur l'appareil, puis cliquez sur **Autoriser**.
+   Vérifiez que c'est le même que sur l'appareil, puis cliquez sur **Autoriser**. Ou bien cliquez sur **Inviter un
+   appareil** et, dans SaveSync, choisissez « J'ai une invitation » : tapez le code (serveur sur le même réseau) ou
+   collez le lien.
 
 Clé perdue :
 

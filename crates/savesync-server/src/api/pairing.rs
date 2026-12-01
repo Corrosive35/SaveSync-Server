@@ -254,6 +254,9 @@ pub async fn status(State(state): State<AppState>, Path(request_id): Path<String
             Ok(status)
         })
         .await?;
+    if matches!(status, PairStatus::Approved { .. }) {
+        state.events.publish(ServerEvent::DevicesChanged);
+    }
     Ok(Json(status))
 }
 

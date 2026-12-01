@@ -27,6 +27,7 @@ pub mod routes {
     pub const PAIR: &str = "/api/v1/pair";
     pub const PAIR_STATUS: &str = "/api/v1/pair/{request_id}";
     pub const PAIR_CONFIRM: &str = "/api/v1/pair/{request_id}/confirm";
+    pub const INVITE: &str = "/api/v1/invite";
     pub const PAIRING_REQUESTS: &str = "/api/v1/pairing-requests";
     pub const PAIRING_REQUEST_APPROVE: &str = "/api/v1/pairing-requests/{request_id}/approve";
     pub const PAIRING_REQUEST_REJECT: &str = "/api/v1/pairing-requests/{request_id}/reject";
@@ -126,6 +127,7 @@ impl ServerInfo {
 #[serde(rename_all = "snake_case")]
 pub enum ServerFeature {
     WinRegistry,
+    Invitations,
     #[serde(other)]
     Unknown,
 }
@@ -182,6 +184,24 @@ pub enum PairStatus {
     Expired,
     #[serde(other)]
     Unknown,
+}
+
+/// Relie l'appareil sans approbation : la preuve montre qu'il connaît le code d'une invitation en cours.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InviteRequest {
+    pub device_name: String,
+    pub platform: Platform,
+    pub app_version: String,
+    pub client_nonce: PairingNonce,
+    pub proof: Sha256,
+}
+
+/// L'app vérifie `server_proof` avant de garder le jeton : sinon ce n'est pas le serveur de l'invitation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InviteResponse {
+    pub device_id: DeviceId,
+    pub token: DeviceToken,
+    pub server_proof: Sha256,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -343,6 +363,8 @@ pub enum ServerEvent {
     },
     /// Jeu renommé, fusionné, supprimé ou restauré : la liste est à relire.
     GamesChanged,
+    /// Appareil relié (invitation, appairage) ou retiré.
+    DevicesChanged,
     /// Des événements ont été perdus (client trop lent) : tout relire.
     Resync,
     #[serde(other)]
@@ -357,6 +379,7 @@ impl ServerEvent {
             Self::NeedsReview { .. } => "needs_review",
             Self::PairingRequested { .. } => "pairing_requested",
             Self::GamesChanged => "games_changed",
+            Self::DevicesChanged => "devices_changed",
             Self::Resync => "resync",
             Self::Unknown => "unknown",
         }
@@ -474,6 +497,7 @@ mod tests {
             routes::PAIR,
             routes::PAIR_STATUS,
             routes::PAIR_CONFIRM,
+            routes::INVITE,
             routes::PAIRING_REQUESTS,
             routes::PAIRING_REQUEST_APPROVE,
             routes::PAIRING_REQUEST_REJECT,
@@ -601,6 +625,28 @@ mod tests {
     }
 
     #[test]
+    fn invite_shapes() {
+        let request = InviteRequest {
+            device_name: "Steam Deck".into(),
+            platform: Platform::SteamOs,
+            app_version: "0.3.0".into(),
+            client_nonce: PairingNonce::from_bytes([3; 32]),
+            proof: Sha256::digest(b"preuve"),
+        };
+        let json = round_trip(&request);
+        assert_eq!(json["platform"], "steamos");
+        assert_eq!(json["client_nonce"], "03".repeat(32));
+        let response = round_trip(&InviteResponse {
+            device_id: "6f1c3c4e-1f43-4a6b-9a54-1f0b8a2f6c11".parse().unwrap(),
+            token: DeviceToken::from_bytes([1; 32]),
+            server_proof: Sha256::digest(b"serveur"),
+        });
+        assert_eq!(response["token"], format!("sst_{}", "01".repeat(32)));
+        let feature: ServerFeature = serde_json::from_str("\"invitations\"").unwrap();
+        assert_eq!(feature, ServerFeature::Invitations);
+    }
+
+    #[test]
     fn platform_names() {
         assert_eq!(serde_json::to_string(&Platform::SteamOs).unwrap(), "\"steamos\"");
         assert_eq!(serde_json::to_string(&Platform::MacOs).unwrap(), "\"macos\"");
@@ -660,6 +706,10 @@ mod tests {
         assert_eq!(
             round_trip(&ServerEvent::GamesChanged),
             serde_json::json!({ "type": "games_changed" })
+        );
+        assert_eq!(
+            round_trip(&ServerEvent::DevicesChanged),
+            serde_json::json!({ "type": "devices_changed" })
         );
         let future: ServerEvent = serde_json::from_str(r#"{"type":"quota_reached","game":"x"}"#).unwrap();
         assert_eq!(future, ServerEvent::Unknown);

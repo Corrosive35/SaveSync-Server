@@ -56,10 +56,39 @@
         </section>
 
         <section class="card">
-          <h2>Appareils</h2>
-          <p id="devices-empty" class="muted" hidden>Aucun appareil relié. Lancez SaveSync sur l'appareil : sa demande
-            apparaîtra ici.</p>
+          <div class="card-head">
+            <h2>Appareils</h2>
+            <button id="invite-open" type="button" class="primary">Inviter un appareil</button>
+          </div>
+          <div id="invite-panel" class="panel invite" hidden>
+            <div class="invite-head">
+              <h3>Invitation pour un nouvel appareil</h3>
+              <button id="invite-close" type="button" class="link">Fermer</button>
+            </div>
+            <div id="invite-body">
+              <p class="small">Sur l'appareil, ouvrez SaveSync et choisissez « J'ai une invitation », puis tapez ce code
+                ou collez le lien. Il sera relié sans autre validation.</p>
+              <div class="invite-code">
+                <span id="invite-code" class="code big" aria-label="Code d'invitation"></span>
+                <button id="invite-copy-code" type="button">Copier le code</button>
+              </div>
+              <label for="invite-link">Lien d'invitation</label>
+              <div class="row">
+                <input id="invite-link" readonly spellcheck="false">
+                <button id="invite-copy-link" type="button">Copier le lien</button>
+              </div>
+              <p class="small"><a id="invite-open-link" href="#">Ouvrir dans SaveSync sur cet ordinateur</a></p>
+              <p id="invite-expiry" class="muted small"></p>
+            </div>
+            <p id="invite-done" class="ok" role="status" hidden></p>
+          </div>
+          <p id="devices-empty" class="muted" hidden>Aucun appareil relié. Invitez-en un, ou lancez SaveSync sur
+            l'appareil : sa demande apparaîtra ici.</p>
           <ul id="devices" class="list"></ul>
+          <div id="invitations-block" hidden>
+            <h3>Invitations</h3>
+            <ul id="invitations" class="list compact"></ul>
+          </div>
           <p class="muted small">Un appareil relié peut envoyer des versions, les épingler et les étiqueter, mais jamais
             en supprimer : seule cette interface le peut, et tout passe d'abord par la corbeille.</p>
         </section>

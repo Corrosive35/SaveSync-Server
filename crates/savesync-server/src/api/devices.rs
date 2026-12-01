@@ -51,6 +51,7 @@ pub async fn revoke(
         return Err(ApiError::not_found("appareil inconnu ou déjà retiré"));
     }
     state.events.access_revoked();
+    state.events.publish(savesync_core::api::ServerEvent::DevicesChanged);
     tracing::info!("appareil {id} retiré");
     Ok(StatusCode::NO_CONTENT)
 }

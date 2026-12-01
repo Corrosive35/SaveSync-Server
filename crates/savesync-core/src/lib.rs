@@ -22,6 +22,7 @@ pub mod diff;
 pub mod game_key;
 pub mod hash;
 pub mod ids;
+pub mod invite;
 pub mod logical_path;
 pub mod pairing;
 pub mod registry;

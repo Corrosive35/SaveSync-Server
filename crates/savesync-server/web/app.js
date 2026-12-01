@@ -31,6 +31,10 @@ const ACTIONS = {
   integrity_check: "Contrôle d'intégrité",
   export: "Export",
   import: "Import",
+  invitation_created: "Invitation créée",
+  invitation_revoked: "Invitation révoquée",
+  invitation_used: "Appareil relié par invitation",
+  invitation_failed: "Essai d'invitation refusé",
 };
 const CHANGES = { added: "Ajouté", modified: "Modifié", removed: "Supprimé" };
 const PROBLEMS = {
@@ -47,6 +51,7 @@ let gamesCache = [];
 let current = null;
 let versions = [];
 let notificationsLoaded = false;
+let openInvitation = null;
 
 class HttpError extends Error {
   constructor(status, body) {
@@ -156,6 +161,7 @@ function adminGamePath(key) {
 function showLogin() {
   stopEvents();
   notificationsLoaded = false;
+  closeInvitation();
   $("app").hidden = true;
   $("tabs").hidden = true;
   $("logout").hidden = true;
@@ -240,14 +246,99 @@ async function refreshStatus() {
 }
 
 async function refreshHome() {
-  const [, requests, devices] = await Promise.all([
+  const [, requests, devices, invitations] = await Promise.all([
     refreshStatus(),
     api("GET", "/api/v1/pairing-requests"),
     api("GET", "/api/v1/devices"),
+    api("GET", "/admin/api/invitations"),
   ]);
   renderStatus(status);
   renderRequests(requests.requests);
   renderDevices(devices.devices);
+  renderInvitations(invitations.invitations);
+}
+
+function until(ms) {
+  return new Date(ms).toLocaleString("fr-FR", { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
+}
+
+async function createInvitation() {
+  try {
+    const created = await api("POST", "/admin/api/invitations");
+    openInvitation = created.id;
+    $("invite-code").textContent = created.code;
+    $("invite-link").value = created.link;
+    $("invite-open-link").href = created.link;
+    $("invite-expiry").textContent = `Valable une seule fois, jusqu'à ${until(created.expires_at_ms)}. Le code ne sera ` +
+      "plus affiché : copiez-le maintenant si besoin. Vous pouvez révoquer l'invitation à tout moment.";
+    $("invite-body").hidden = false;
+    $("invite-done").hidden = true;
+    $("invite-panel").hidden = false;
+    $("invite-open").hidden = true;
+    $("invite-copy-code").focus();
+    refreshHome().catch(fail);
+  } catch (e) {
+    if (e instanceof HttpError && e.code === "rate_limited") {
+      toast("Trop d'invitations en cours : révoquez-en une avant d'en créer une autre.");
+    } else {
+      fail(e);
+    }
+  }
+}
+
+function closeInvitation() {
+  openInvitation = null;
+  $("invite-panel").hidden = true;
+  $("invite-open").hidden = false;
+  $("invite-code").textContent = "";
+  $("invite-link").value = "";
+}
+
+async function copy(text, done) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch (_) {
+    const field = $("invite-link");
+    const before = field.value;
+    field.value = text;
+    field.select();
+    document.execCommand("copy");
+    field.value = before;
+  }
+  toast(done);
+}
+
+function renderInvitations(invitations) {
+  const open = invitations.find((invitation) => invitation.id === openInvitation);
+  if (open && open.status === "used") {
+    $("invite-body").hidden = true;
+    $("invite-done").textContent = `« ${open.device_name} » est relié grâce à l'invitation.`;
+    $("invite-done").hidden = false;
+  }
+  $("invitations-block").hidden = invitations.length === 0;
+  $("invitations").replaceChildren(...invitations.map((invitation) => {
+    const used = invitation.status === "used";
+    const line = used
+      ? `Utilisée par « ${invitation.device_name} » ${ago(invitation.used_at_ms)}`
+      : `Créée ${ago(invitation.created_at_ms)} · valable jusqu'à ${until(invitation.expires_at_ms)}`;
+    return el("li", {},
+      el("div", { className: "grow" },
+        el("span", { className: used ? "ok" : "", text: used ? "✓ " : "" }),
+        el("span", { text: line })),
+      used ? null : el("div", { className: "actions" },
+        button("Révoquer", () => revokeInvitation(invitation), "danger")));
+  }));
+}
+
+async function revokeInvitation(invitation) {
+  try {
+    await api("DELETE", `/admin/api/invitations/${invitation.id}`);
+    if (invitation.id === openInvitation) closeInvitation();
+    toast("Invitation révoquée : elle ne peut plus servir.");
+  } catch (e) {
+    fail(e);
+  }
+  refreshHome().catch(fail);
 }
 
 function renderStatus(status) {
@@ -973,6 +1064,9 @@ function startEvents() {
   for (const name of ["snapshot_created", "head_changed", "needs_review", "games_changed", "resync"]) {
     events.addEventListener(name, scheduleRefresh);
   }
+  events.addEventListener("devices_changed", () => {
+    if (route().view === "accueil") refreshHome().catch(() => {});
+  });
   events.addEventListener("pairing_requested", () => {
     toast("Un nouvel appareil demande à être relié.");
     if (route().view === "accueil") refreshHome().catch(() => {});
@@ -1020,6 +1114,10 @@ document.addEventListener("DOMContentLoaded", () => {
   $("integrity-run").addEventListener("click", runIntegrity);
   $("notify-form").addEventListener("submit", saveNotifications);
   $("notify-test").addEventListener("click", testNotifications);
+  $("invite-open").addEventListener("click", createInvitation);
+  $("invite-close").addEventListener("click", closeInvitation);
+  $("invite-copy-code").addEventListener("click", () => copy($("invite-code").textContent, "Code copié."));
+  $("invite-copy-link").addEventListener("click", () => copy($("invite-link").value, "Lien copié."));
   for (const service of Object.keys(SERVICES)) {
     serviceFields(service).field("remove").addEventListener("click", () => removeService(service));
   }
