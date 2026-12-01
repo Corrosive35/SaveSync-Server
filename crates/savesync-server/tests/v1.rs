@@ -388,7 +388,6 @@ async fn merge_two_names_of_the_same_game() {
         &[("<home>/s", b"pc 1")],
     )
     .await;
-    tokio::time::sleep(Duration::from_millis(5)).await;
     let b1 = save(
         &server,
         &deck,
@@ -398,7 +397,6 @@ async fn merge_two_names_of_the_same_game() {
         &[("<home>/s", b"deck 1")],
     )
     .await;
-    tokio::time::sleep(Duration::from_millis(5)).await;
     let a2 = save(
         &server,
         &pc,
@@ -546,7 +544,12 @@ async fn a_flood_of_versions_cannot_erase_the_day() {
     let server = TestServer::start().await;
     let pc = server.pair("PC").await;
     let key = "steam:620";
-    set_retention(&server, json!({ "default_keep_last": 3 })).await;
+    // Sans paliers par jour ni par semaine : un passage de minuit UTC pendant le test ne change rien.
+    set_retention(
+        &server,
+        json!({ "default_keep_last": 3, "keep_daily": 0, "keep_weekly": 0 }),
+    )
+    .await;
     let good = save(
         &server,
         &pc,

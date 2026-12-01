@@ -37,6 +37,10 @@ installation. Il fonctionne dans un conteneur Docker (amd64 et arm64), avec Unra
 - **Contrôle d'intégrité** planifié (chaque semaine par défaut) : chaque fichier est relu et son empreinte vérifiée.
 - **Export** : un ZIP lisible sans SaveSync (dernière version de chaque jeu, rangée en dossiers) et une archive complète
   pour changer de serveur.
+- **Registre Windows** : pour les jeux qui y rangent leur progression, l'app envoie chaque clé dans un fichier `.reg`
+  (dossier `winRegistry` du ZIP), lisible et importable par l'Éditeur du Registre. Le serveur n'accepte que des clés
+  sous `HKEY_CURRENT_USER\Software` et refuse celles qui lancent des programmes ou règlent Windows. Il annonce cette
+  prise en charge : une app ne lui envoie le registre que s'il la propose.
 - **Journal des actions** : connexions, appareils autorisés ou retirés, suppressions, restaurations, réglages.
 - **Métriques Prometheus** (`/metrics`), désactivées par défaut.
 - **Garde-fous** contre la perte de données (voir plus bas).

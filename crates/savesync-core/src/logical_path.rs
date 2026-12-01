@@ -25,6 +25,7 @@ pub enum RootToken {
     WinDir,
     XdgData,
     XdgConfig,
+    WinRegistry,
     /// Gardé tel quel : une app plus récente peut ajouter des jetons sans que le serveur les comprenne.
     Other(String),
 }
@@ -43,6 +44,7 @@ impl RootToken {
         RootToken::WinDir,
         RootToken::XdgData,
         RootToken::XdgConfig,
+        RootToken::WinRegistry,
     ];
 
     pub fn name(&self) -> &str {
@@ -59,6 +61,7 @@ impl RootToken {
             Self::WinDir => "winDir",
             Self::XdgData => "xdgData",
             Self::XdgConfig => "xdgConfig",
+            Self::WinRegistry => "winRegistry",
             Self::Other(name) => name,
         }
     }

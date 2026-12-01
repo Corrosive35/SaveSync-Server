@@ -24,6 +24,7 @@ pub mod hash;
 pub mod ids;
 pub mod logical_path;
 pub mod pairing;
+pub mod registry;
 pub mod snapshot;
 pub mod time;
 

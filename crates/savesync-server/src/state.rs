@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use savesync_core::api::ServerInfo;
+use savesync_core::api::{ServerFeature, ServerInfo};
 use savesync_core::ids::ServerId;
 use savesync_core::pairing::CertFingerprint;
 use savesync_core::snapshot::MANIFEST_FORMAT_VERSION;
@@ -82,6 +82,7 @@ impl AppState {
             api_version: savesync_core::api::API_VERSION,
             manifest_format_version: MANIFEST_FORMAT_VERSION,
             tls_fingerprint: self.fingerprint,
+            features: vec![ServerFeature::WinRegistry],
         }
     }
 

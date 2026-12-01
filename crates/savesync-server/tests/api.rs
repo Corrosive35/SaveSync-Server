@@ -9,8 +9,8 @@ use reqwest::{Method, StatusCode, header};
 use savesync_core::Sha256;
 use savesync_core::api::{
     ConflictBody, CreateSnapshotResponse, DeviceList, ErrorBody, ErrorCode, GameList, GameSummary, MissingBlobsRequest,
-    MissingBlobsResponse, PairConfirmRequest, PairRequest, PairResponse, PairStatus, Platform, ServerInfo,
-    SnapshotDetail, SnapshotList, SnapshotSummary,
+    MissingBlobsResponse, PairConfirmRequest, PairRequest, PairResponse, PairStatus, Platform, ServerFeature,
+    ServerInfo, SnapshotDetail, SnapshotList, SnapshotSummary,
 };
 use savesync_core::pairing::{PairingNonce, VerificationCode};
 use savesync_core::snapshot::{SnapshotManifest, SnapshotReason};
@@ -40,6 +40,7 @@ async fn info_healthz_and_web_ui() {
     assert_eq!(info.manifest_format_version, 1);
     assert_eq!(info.name, "Test");
     assert_eq!(Some(info.tls_fingerprint), *seen.lock().unwrap());
+    assert!(info.supports(ServerFeature::WinRegistry));
 
     let (wrong, _) = client(Some(savesync_core::pairing::CertFingerprint::from_der(b"autre")));
     assert!(wrong.get(server.url("/api/v1/info")).send().await.is_err());
@@ -776,6 +777,49 @@ async fn commit_validation() {
         .await
         .unwrap();
     assert!(games.games.is_empty(), "aucun commit refusé ne crée de jeu");
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn registry_entries_are_checked() {
+    let server = TestServer::start().await;
+    let token = server.pair("PC").await;
+    server.upload(&token, &[b"reg", b"future"]).await;
+    let accepted = server
+        .commit(
+            &token,
+            "steam:620",
+            None,
+            SnapshotReason::Auto,
+            vec![
+                entry("<winRegistry>/HKEY_CURRENT_USER/Software/Valve/Portal 2.reg", b"reg"),
+                entry("<futureToken>/x", b"future"),
+            ],
+        )
+        .await;
+    assert_eq!(accepted.status(), StatusCode::CREATED, "un jeton inconnu reste accepté");
+    let head = accepted.json::<CreateSnapshotResponse>().await.unwrap().head;
+    for refused in [
+        "<winRegistry>/HKEY_CURRENT_USER/Software/Microsoft/Windows/CurrentVersion/Run.reg",
+        "<winRegistry>/HKEY_CURRENT_USER/Software/Classes/exefile.reg",
+        "<winRegistry>/HKEY_CURRENT_USER/Software/Microsoft/SystemCertificates/Root.reg",
+        "<winRegistry>/HKEY_CURRENT_USER/Software/WOW6432NODE/Microsoft/Windows/CurrentVersion/Run.reg",
+        "<winRegistry>/HKEY_LOCAL_MACHINE/Software/Valve/Portal 2.reg",
+        "<winRegistry>/HKEY_CURRENT_USER/Software/Valve/Portal 2",
+        "<winRegistry>/HKEY_CURRENT_USER/Software.reg",
+    ] {
+        let response = server
+            .commit(
+                &token,
+                "steam:620",
+                Some(head),
+                SnapshotReason::Auto,
+                vec![entry(refused, b"reg")],
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+        assert_eq!(error_code(response).await, ErrorCode::InvalidPath, "{refused}");
+    }
     server.stop().await;
 }
 

@@ -264,14 +264,14 @@ fn seq_rows(conn: &Connection, game_id: i64) -> rusqlite::Result<Vec<SeqRow>> {
         .collect()
 }
 
-/// Chaque historique garde son ordre ; les deux sont entrelacés par date, puis renumérotés.
+/// Chaque historique garde son ordre ; entrelacés par date, puis par ordre d'insertion à la même milliseconde.
 fn interleave(target: Vec<SeqRow>, source: Vec<SeqRow>) -> Vec<SeqRow> {
     let mut merged = Vec::with_capacity(target.len() + source.len());
     let mut target = target.into_iter().peekable();
     let mut source = source.into_iter().peekable();
     loop {
         let take_target = match (target.peek(), source.peek()) {
-            (Some(t), Some(s)) => t.created_at_ms <= s.created_at_ms,
+            (Some(t), Some(s)) => (t.created_at_ms, t.rowid) <= (s.created_at_ms, s.rowid),
             (Some(_), None) => true,
             (None, Some(_)) => false,
             (None, None) => break,
@@ -412,5 +412,11 @@ mod tests {
         let order: Vec<i64> = interleave(target, source).iter().map(|r| r.rowid).collect();
         assert_eq!(order, vec![7, 1, 8, 2, 3, 9], "3 reste après 2 malgré sa date");
         assert!(interleave(Vec::new(), Vec::new()).is_empty());
+
+        let same_ms = |target: Vec<SeqRow>, source: Vec<SeqRow>| -> Vec<i64> {
+            interleave(target, source).iter().map(|r| r.rowid).collect()
+        };
+        assert_eq!(same_ms(vec![row(5, 10)], vec![row(4, 10), row(6, 10)]), [4, 5, 6]);
+        assert_eq!(same_ms(vec![row(4, 10), row(6, 10)], vec![row(5, 10)]), [4, 5, 6]);
     }
 }

@@ -8,9 +8,10 @@ use savesync_core::api::{
     UpdateGameRequest, UpdateSnapshotRequest,
 };
 use savesync_core::ids::{DeviceId, SnapshotId};
+use savesync_core::registry::RegistryKeyPath;
 use savesync_core::snapshot::{MANIFEST_FORMAT_VERSION, SnapshotManifest, SnapshotReason, validate_entries};
 use savesync_core::time::UnixMillis;
-use savesync_core::{GameKey, Sha256};
+use savesync_core::{GameKey, RootToken, Sha256};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -402,6 +403,14 @@ pub fn validate_commit(request: &CreateSnapshotRequest) -> ApiResult<()> {
         ));
     }
     validate_entries(&request.entries).map_err(|e| ApiError::new(api::ErrorCode::InvalidManifest, e.to_string()))?;
+    for entry in request
+        .entries
+        .iter()
+        .filter(|e| *e.path.root() == RootToken::WinRegistry)
+    {
+        RegistryKeyPath::from_logical(&entry.path)
+            .map_err(|e| ApiError::new(api::ErrorCode::InvalidPath, format!("{} : {e}", entry.path)))?;
+    }
     if let Some(name) = &request.game_name
         && clean_display_name(name).is_none()
     {

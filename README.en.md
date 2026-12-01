@@ -36,6 +36,10 @@ It runs in a Docker container (amd64 and arm64), with Unraid as the main target.
 - **Scheduled integrity check** (weekly by default): every file is read back and its hash verified.
 - **Export**: a ZIP readable without SaveSync (latest version of each game, in folders) and a full archive to move to
   another server.
+- **Windows registry**: for games that keep their progress there, the app sends each key as a `.reg` file
+  (`winRegistry` folder of the ZIP), readable and importable by the Windows Registry Editor. The server only accepts
+  keys under `HKEY_CURRENT_USER\Software` and refuses keys that start programs or configure Windows. It announces this
+  support: an app only sends registry keys to a server that offers it.
 - **Action log**: logins, approved or removed devices, deletions, restores, settings.
 - **Prometheus metrics** (`/metrics`), off by default.
 - **Safeguards** against data loss (see below).

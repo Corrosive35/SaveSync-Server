@@ -111,6 +111,23 @@ pub struct ServerInfo {
     pub manifest_format_version: u32,
     /// Indicative : la référence est le certificat vu pendant la poignée de main TLS.
     pub tls_fingerprint: CertFingerprint,
+    /// Absent d'un serveur v0.1 : l'app n'envoie que ce que son serveur annonce.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub features: Vec<ServerFeature>,
+}
+
+impl ServerInfo {
+    pub fn supports(&self, feature: ServerFeature) -> bool {
+        self.features.contains(&feature)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ServerFeature {
+    WinRegistry,
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -549,6 +566,38 @@ mod tests {
         let unknown: ErrorCode = serde_json::from_str("\"quota_exceeded\"").unwrap();
         assert_eq!(unknown, ErrorCode::Unknown);
         assert_eq!(ErrorCode::InsufficientStorage.http_status(), 507);
+    }
+
+    #[test]
+    fn server_features_are_optional_and_tolerant() {
+        let info = ServerInfo {
+            server_id: "6f1c3c4e-1f43-4a6b-9a54-1f0b8a2f6c11".parse().unwrap(),
+            name: "Tower".into(),
+            server_version: "0.2.0".into(),
+            api_version: API_VERSION,
+            manifest_format_version: 1,
+            tls_fingerprint: CertFingerprint::from_der(b"cert"),
+            features: vec![ServerFeature::WinRegistry],
+        };
+        let json = round_trip(&info);
+        assert_eq!(json["features"], serde_json::json!(["win_registry"]));
+        assert!(info.supports(ServerFeature::WinRegistry));
+
+        let mut old = json.clone();
+        old.as_object_mut().unwrap().remove("features");
+        let from_v01: ServerInfo = serde_json::from_value(old).unwrap();
+        assert!(from_v01.features.is_empty());
+        assert!(!from_v01.supports(ServerFeature::WinRegistry));
+        let v01_json = serde_json::to_value(&from_v01).unwrap();
+        assert!(
+            v01_json.get("features").is_none(),
+            "rien d'envoyé quand la liste est vide"
+        );
+
+        let mut future = json;
+        future["features"] = serde_json::json!(["win_registry", "chunked_upload"]);
+        let newer: ServerInfo = serde_json::from_value(future).unwrap();
+        assert_eq!(newer.features, [ServerFeature::WinRegistry, ServerFeature::Unknown]);
     }
 
     #[test]
