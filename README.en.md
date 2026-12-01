@@ -6,8 +6,10 @@ Self-hosted server for **SaveSync**. It receives the game saves sent by the
 [SaveSync](https://github.com/Corrosive35/SaveSync) app, keeps their versions and restores them on a fresh install.
 It runs in a Docker container (amd64 and arm64), with Unraid as the main target.
 
-> **Status: version 0.1.0, first published release, being tried out.** Image: `ghcr.io/corrosive35/savesync-server`
-> (amd64, arm64). The [SaveSync](https://github.com/Corrosive35/SaveSync) 0.1.0 app links to it, backs up and restores.
+> **Status: version 0.1.0 released; 0.2.0-beta.1 test pre-release** (sync between devices, trash, full web
+> interface, Windows registry). Image: `ghcr.io/corrosive35/savesync-server` (amd64, arm64): `latest` for the stable
+> version, `beta` or `0.2.0-beta.1` for the pre-release, with the [SaveSync](https://github.com/Corrosive35/SaveSync)
+> app of the same version.
 > This page describes the main branch, which prepares V1: the trash, full history, notifications, integrity check
 > and export are not in the published image yet.
 
@@ -223,4 +225,5 @@ SAVESYNC_DATA_DIR=./data SAVESYNC_ALLOW_UNMOUNTED=1 cargo run -p savesync-server
 ```
 
 Releasing: push a `vX.Y.Z` tag matching the version in `Cargo.toml`. The amd64 + arm64 image is then built and
-published to `ghcr.io/corrosive35/savesync-server` (`X.Y.Z`, `X.Y` and `latest`).
+published to `ghcr.io/corrosive35/savesync-server` (`X.Y.Z`, `X.Y` and `latest`); a pre-release tag (`vX.Y.Z-beta.N`)
+publishes `X.Y.Z-beta.N` and `beta`, leaving `latest` untouched.

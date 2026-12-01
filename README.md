@@ -6,8 +6,10 @@ Serveur auto-hébergé de **SaveSync**. Il reçoit les sauvegardes de jeux envoy
 [SaveSync](https://github.com/Corrosive35/SaveSync), en garde les versions et les restitue sur une nouvelle
 installation. Il fonctionne dans un conteneur Docker (amd64 et arm64), avec Unraid comme cible principale.
 
-> **État : version 0.1.0, première version publiée, à l'essai.** Image : `ghcr.io/corrosive35/savesync-server`
-> (amd64, arm64). L'app [SaveSync](https://github.com/Corrosive35/SaveSync) 0.1.0 s'y relie, sauvegarde et restaure.
+> **État : version 0.1.0 publiée ; préversion de test 0.2.0-beta.1** (synchro entre appareils, corbeille, interface web
+> complète, registre Windows). Image : `ghcr.io/corrosive35/savesync-server` (amd64, arm64) : `latest` pour la
+> version stable, `beta` ou `0.2.0-beta.1` pour la préversion, avec l'app [SaveSync](https://github.com/Corrosive35/SaveSync)
+> de même version.
 > Cette page décrit la branche principale, qui prépare la V1 : la corbeille, l'historique complet, les
 > notifications, le contrôle d'intégrité et l'export ne sont pas encore dans l'image publiée.
 
@@ -230,4 +232,5 @@ SAVESYNC_DATA_DIR=./data SAVESYNC_ALLOW_UNMOUNTED=1 cargo run -p savesync-server
 ```
 
 Publier une version : poussez un tag `vX.Y.Z` égal à la version de `Cargo.toml`. L'image amd64 + arm64 est alors
-construite et publiée sur `ghcr.io/corrosive35/savesync-server` (`X.Y.Z`, `X.Y` et `latest`).
+construite et publiée sur `ghcr.io/corrosive35/savesync-server` (`X.Y.Z`, `X.Y` et `latest`) ; un tag de préversion
+(`vX.Y.Z-beta.N`) publie `X.Y.Z-beta.N` et `beta`, sans toucher à `latest`.
