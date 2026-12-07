@@ -58,6 +58,17 @@ impl ApiError {
         error
     }
 
+    pub fn offset_mismatch(offset: u64) -> Self {
+        let mut error = Self::new(
+            ErrorCode::UploadOffsetMismatch,
+            format!("reprendre l'envoi à l'octet {offset}"),
+        );
+        if let Self::Plain { body, .. } = &mut error {
+            body.offset = Some(offset);
+        }
+        error
+    }
+
     pub fn head_moved(head: SnapshotSummary) -> Self {
         Self::Conflict(Box::new(ConflictBody {
             code: ErrorCode::HeadMoved,

@@ -24,6 +24,7 @@ pub mod manage;
 pub mod pairing;
 pub mod server;
 pub mod snapshots;
+pub mod uploads;
 pub mod web;
 
 pub const SNAPSHOT_BODY_LIMIT: usize = 64 * 1024 * 1024;
@@ -60,6 +61,15 @@ pub fn router(state: AppState) -> Router {
         .route(routes::GAME_SNAPSHOT, get(snapshots::get_one).patch(snapshots::update))
         .route(routes::GAME_SNAPSHOT_ZIP, get(snapshots::zip))
         .route(routes::GAME_SNAPSHOT_DIFF, get(snapshots::diff))
+        .route(routes::UPLOADS, post(uploads::create))
+        .route(
+            routes::UPLOAD,
+            get(uploads::status)
+                .patch(uploads::append)
+                .delete(uploads::abandon)
+                .layer(DefaultBodyLimit::disable()),
+        )
+        .route(routes::UPLOAD_COMPLETE, post(uploads::complete))
         .route(routes::EVENTS, get(events::stream))
         .route(server::METRICS, get(server::metrics))
         .route(admin::LOGIN, post(admin::login))

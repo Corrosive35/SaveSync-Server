@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::game_key::GameKey;
 use crate::hash::Sha256;
-use crate::ids::{DeviceId, PairingRequestId, ServerId, SnapshotId};
+use crate::ids::{DeviceId, PairingRequestId, ServerId, SnapshotId, UploadId};
 use crate::pairing::{CertFingerprint, DeviceToken, PairingNonce, VerificationCode};
 use crate::snapshot::{Entry, SnapshotManifest, SnapshotReason};
 use crate::time::UnixMillis;
@@ -20,6 +20,8 @@ pub const PAIRING_TTL_MS: i64 = 10 * 60 * 1000;
 pub const PAIRING_POLL_INTERVAL_MS: i64 = 2_000;
 pub const MAX_SNAPSHOTS_PAGE: u32 = 200;
 pub const EVENTS_KEEP_ALIVE_MS: i64 = 20_000;
+/// Position du premier octet d'un morceau envoyé par `PATCH /uploads/{upload_id}`.
+pub const UPLOAD_OFFSET_HEADER: &str = "upload-offset";
 
 pub mod routes {
     pub const HEALTHZ: &str = "/healthz";
@@ -42,6 +44,9 @@ pub mod routes {
     pub const GAME_SNAPSHOT_ZIP: &str = "/api/v1/games/{key}/snapshots/{snapshot_id}/zip";
     pub const GAME_SNAPSHOT_DIFF: &str = "/api/v1/games/{key}/snapshots/{snapshot_id}/diff";
     pub const EVENTS: &str = "/api/v1/events";
+    pub const UPLOADS: &str = "/api/v1/uploads";
+    pub const UPLOAD: &str = "/api/v1/uploads/{upload_id}";
+    pub const UPLOAD_COMPLETE: &str = "/api/v1/uploads/{upload_id}/complete";
 }
 
 pub mod mdns {
@@ -128,6 +133,7 @@ impl ServerInfo {
 pub enum ServerFeature {
     WinRegistry,
     Invitations,
+    ResumableUploads,
     #[serde(other)]
     Unknown,
 }
@@ -278,6 +284,22 @@ pub struct MissingBlobsResponse {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreateUploadRequest {
+    pub sha256: Sha256,
+    pub size: u64,
+}
+
+/// `offset` : octets déjà reçus, à partir desquels reprendre.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UploadSession {
+    pub id: UploadId,
+    pub sha256: Sha256,
+    pub size: u64,
+    pub offset: u64,
+    pub expires_at_ms: UnixMillis,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CreateSnapshotRequest {
     pub parent: Option<SnapshotId>,
     pub reason: SnapshotReason,
@@ -407,6 +429,7 @@ pub enum ErrorCode {
     PairingRejected,
     RateLimited,
     Internal,
+    UploadOffsetMismatch,
     #[serde(other)]
     Unknown,
 }
@@ -418,7 +441,7 @@ impl ErrorCode {
             Self::Unauthorized => 401,
             Self::Forbidden | Self::PairingRejected => 403,
             Self::NotFound => 404,
-            Self::HeadMoved | Self::AliasInUse => 409,
+            Self::HeadMoved | Self::AliasInUse | Self::UploadOffsetMismatch => 409,
             Self::PairingExpired => 410,
             Self::PayloadTooLarge => 413,
             Self::InvalidPath | Self::InvalidManifest | Self::MissingBlobs | Self::HashMismatch => 422,
@@ -436,6 +459,9 @@ pub struct ErrorBody {
     pub message: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub missing: Vec<Sha256>,
+    /// Pour `upload_offset_mismatch` : la position où reprendre.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset: Option<u64>,
 }
 
 impl ErrorBody {
@@ -444,6 +470,7 @@ impl ErrorBody {
             code,
             message: message.into(),
             missing: Vec::new(),
+            offset: None,
         }
     }
 }
@@ -512,6 +539,9 @@ mod tests {
             routes::GAME_SNAPSHOT_ZIP,
             routes::GAME_SNAPSHOT_DIFF,
             routes::EVENTS,
+            routes::UPLOADS,
+            routes::UPLOAD,
+            routes::UPLOAD_COMPLETE,
         ];
         for route in all {
             assert!(route.starts_with(API_PREFIX), "{route}");
@@ -587,6 +617,17 @@ mod tests {
         let as_error: ErrorBody = serde_json::from_str(&text).unwrap();
         assert_eq!(as_error.code.http_status(), 409);
 
+        let mismatch = ErrorBody {
+            offset: Some(8_388_608),
+            ..ErrorBody::new(ErrorCode::UploadOffsetMismatch, "position")
+        };
+        let json = round_trip(&mismatch);
+        assert_eq!(json["code"], "upload_offset_mismatch");
+        assert_eq!(json["offset"], 8_388_608);
+        assert_eq!(mismatch.code.http_status(), 409);
+        let from_v13: ErrorBody = serde_json::from_str(r#"{"code":"head_moved","message":"x"}"#).unwrap();
+        assert_eq!(from_v13.offset, None);
+
         let unknown: ErrorCode = serde_json::from_str("\"quota_exceeded\"").unwrap();
         assert_eq!(unknown, ErrorCode::Unknown);
         assert_eq!(ErrorCode::InsufficientStorage.http_status(), 507);
@@ -644,6 +685,27 @@ mod tests {
         assert_eq!(response["token"], format!("sst_{}", "01".repeat(32)));
         let feature: ServerFeature = serde_json::from_str("\"invitations\"").unwrap();
         assert_eq!(feature, ServerFeature::Invitations);
+    }
+
+    #[test]
+    fn upload_shapes() {
+        let request = round_trip(&CreateUploadRequest {
+            sha256: Sha256::digest(b"gros fichier"),
+            size: 104_857_600,
+        });
+        assert_eq!(request["size"], 104_857_600);
+        let session = round_trip(&UploadSession {
+            id: "0b5c5a3e-8a43-4c2b-9f6e-2d1e3c4b5a69".parse().unwrap(),
+            sha256: Sha256::digest(b"gros fichier"),
+            size: 104_857_600,
+            offset: 8_388_608,
+            expires_at_ms: UnixMillis(1_764_511_200_000),
+        });
+        assert_eq!(session["id"], "0b5c5a3e-8a43-4c2b-9f6e-2d1e3c4b5a69");
+        assert_eq!(session["offset"], 8_388_608);
+        assert_eq!(session["expires_at_ms"], 1_764_511_200_000_i64);
+        let feature: ServerFeature = serde_json::from_str("\"resumable_uploads\"").unwrap();
+        assert_eq!(feature, ServerFeature::ResumableUploads);
     }
 
     #[test]

@@ -77,6 +77,10 @@ pub struct Config {
     pub db_backups_kept: usize,
     /// `/metrics` n'existe que si ce jeton est défini.
     pub metrics_token: Option<String>,
+    /// Faux seulement pour imiter un serveur sans envoi par morceaux dans les essais.
+    pub resumable_uploads: bool,
+    /// HTTP/1.1 : une connexion qui n'envoie pas ses en-têtes à temps est fermée (clients lents).
+    pub header_read_timeout: Duration,
 }
 
 #[derive(Debug, Error)]
@@ -107,6 +111,8 @@ impl Config {
             zstd_level: 3,
             db_backups_kept: 7,
             metrics_token: None,
+            resumable_uploads: true,
+            header_read_timeout: Duration::from_secs(30),
         }
     }
 

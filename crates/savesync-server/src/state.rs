@@ -16,6 +16,7 @@ use crate::events::EventHub;
 use crate::integrity::Integrity;
 use crate::notify::{self, Notifier};
 use crate::ratelimit::RateLimiter;
+use crate::uploads::Uploads;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -37,6 +38,7 @@ pub struct Inner {
     pub notifier: Notifier,
     pub integrity: Integrity,
     pub counters: Counters,
+    pub uploads: Uploads,
     pub started_at_ms: i64,
 }
 
@@ -46,6 +48,7 @@ pub struct Counters {
     pub bytes_received: AtomicU64,
     pub snapshots_created: AtomicU64,
     pub conflicts: AtomicU64,
+    pub uploads_opened: AtomicU64,
 }
 
 impl Counters {
@@ -71,12 +74,17 @@ impl AppState {
                 notifier: Notifier::default(),
                 integrity: Integrity::default(),
                 counters: Counters::default(),
+                uploads: Uploads::default(),
                 started_at_ms: savesync_core::time::UnixMillis::now().0,
             }),
         }
     }
 
     pub fn server_info(&self) -> ServerInfo {
+        let mut features = vec![ServerFeature::WinRegistry, ServerFeature::Invitations];
+        if self.config.resumable_uploads {
+            features.push(ServerFeature::ResumableUploads);
+        }
         ServerInfo {
             server_id: self.server_id,
             name: self.config.server_name.clone(),
@@ -84,7 +92,7 @@ impl AppState {
             api_version: savesync_core::api::API_VERSION,
             manifest_format_version: MANIFEST_FORMAT_VERSION,
             tls_fingerprint: self.fingerprint,
-            features: vec![ServerFeature::WinRegistry, ServerFeature::Invitations],
+            features,
         }
     }
 

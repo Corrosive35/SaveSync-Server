@@ -1,13 +1,24 @@
 use std::fs;
 use std::io;
 use std::net::SocketAddr;
+use std::time::Duration;
 
+use axum::Router;
+use axum::extract::ConnectInfo;
+use axum::http::Request;
+use axum::serve::Listener;
+use hyper::body::Incoming;
+use hyper::server::conn::{http1, http2};
+use hyper::service::service_fn;
+use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
+use hyper_util::server::graceful::GracefulShutdown;
 use savesync_core::api::ServerInfo;
 use savesync_core::ids::ServerId;
 use thiserror::Error;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
+use tower::Service;
 
 use crate::api;
 use crate::auth;
@@ -59,6 +70,42 @@ impl RunningServer {
         tracing::info!("serveur arrêté");
         served
     }
+}
+
+/// `axum::serve` ne règle aucun délai de lecture des en-têtes : un client lent garderait sa connexion indéfiniment.
+async fn serve(
+    mut listener: TlsListener,
+    app: Router,
+    header_read_timeout: Duration,
+    mut stop: watch::Receiver<bool>,
+) -> io::Result<()> {
+    let mut http1 = http1::Builder::new();
+    http1.timer(TokioTimer::new()).header_read_timeout(header_read_timeout);
+    let http2 = http2::Builder::new(TokioExecutor::new());
+    let graceful = GracefulShutdown::new();
+    loop {
+        let (stream, peer) = tokio::select! {
+            accepted = listener.accept() => accepted,
+            _ = stop.changed() => break,
+        };
+        let wants_h2 = stream.get_ref().1.alpn_protocol() == Some(b"h2".as_slice());
+        let router = app.clone();
+        let service = service_fn(move |mut request: Request<Incoming>| {
+            request.extensions_mut().insert(ConnectInfo(ClientAddr(peer)));
+            router.clone().call(request)
+        });
+        let io = TokioIo::new(stream);
+        if wants_h2 {
+            let connection = graceful.watch(http2.serve_connection(io, service));
+            tokio::spawn(connection);
+        } else {
+            let connection = graceful.watch(http1.serve_connection(io, service));
+            tokio::spawn(connection);
+        }
+    }
+    drop(listener);
+    graceful.shutdown().await;
+    Ok(())
 }
 
 fn check_volumes(config: &Config) -> Result<(), StartError> {
@@ -173,14 +220,12 @@ pub async fn start(config: Config) -> Result<RunningServer, StartError> {
     let info = state.server_info();
     let app = api::router(state.clone());
     let (shutdown, shutdown_signal) = watch::channel(false);
-    let mut serve_signal = shutdown_signal.clone();
-    let serve = tokio::spawn(async move {
-        axum::serve(listener, app.into_make_service_with_connect_info::<ClientAddr>())
-            .with_graceful_shutdown(async move {
-                let _ = serve_signal.changed().await;
-            })
-            .await
-    });
+    let serve = tokio::spawn(serve(
+        listener,
+        app,
+        state.config.header_read_timeout,
+        shutdown_signal.clone(),
+    ));
     let maintenance = tokio::spawn(maintenance::run(state.clone(), shutdown_signal));
     let announcer = if mdns_enabled {
         let info = info.clone();

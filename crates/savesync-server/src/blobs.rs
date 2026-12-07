@@ -185,15 +185,21 @@ impl BlobWriter {
         self.hasher.bytes_hashed()
     }
 
-    /// Empreinte vérifiée et fsync avant le renommage : un blob n'apparaît à son adresse que complet.
-    pub fn finish(mut self) -> Result<StoredBlob, BlobWriteError> {
+    pub fn check_hash(&self) -> Result<(), BlobWriteError> {
         let actual = self.hasher.clone().finalize();
-        if actual != self.expected {
-            return Err(BlobWriteError::HashMismatch {
+        if actual == self.expected {
+            Ok(())
+        } else {
+            Err(BlobWriteError::HashMismatch {
                 expected: self.expected,
                 actual,
-            });
+            })
         }
+    }
+
+    /// Empreinte vérifiée et fsync avant le renommage : un blob n'apparaît à son adresse que complet.
+    pub fn finish(mut self) -> Result<StoredBlob, BlobWriteError> {
+        self.check_hash()?;
         let encoder = self.encoder.take().ok_or_else(|| io::Error::other("écriture close"))?;
         let file = encoder.finish()?.into_inner().map_err(|e| e.into_error())?;
         file.sync_all()?;

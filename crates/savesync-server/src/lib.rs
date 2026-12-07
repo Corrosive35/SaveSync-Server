@@ -23,6 +23,7 @@ pub mod server;
 pub mod state;
 pub mod tls;
 pub mod trash;
+pub mod uploads;
 
 pub use config::Config;
 pub use server::{RunningServer, StartError, start};

@@ -115,7 +115,7 @@ pub async fn put_blob(
     Ok(StatusCode::CREATED)
 }
 
-fn write_error(hash: &Sha256, error: BlobWriteError) -> ApiError {
+pub(crate) fn write_error(hash: &Sha256, error: BlobWriteError) -> ApiError {
     match error {
         BlobWriteError::HashMismatch { actual, .. } => ApiError::new(
             ErrorCode::HashMismatch,

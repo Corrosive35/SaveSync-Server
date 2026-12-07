@@ -70,7 +70,10 @@ impl ServerCertVerifier for Pinned {
     }
 }
 
-pub fn client(expected: Option<CertFingerprint>) -> (Client, Arc<Mutex<Option<CertFingerprint>>>) {
+pub fn tls_config(
+    expected: Option<CertFingerprint>,
+    alpn: &[&[u8]],
+) -> (rustls::ClientConfig, Arc<Mutex<Option<CertFingerprint>>>) {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let seen = Arc::new(Mutex::new(None));
     let verifier = Pinned {
@@ -84,7 +87,12 @@ pub fn client(expected: Option<CertFingerprint>) -> (Client, Arc<Mutex<Option<Ce
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(verifier))
         .with_no_client_auth();
-    config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+    config.alpn_protocols = alpn.iter().map(|p| p.to_vec()).collect();
+    (config, seen)
+}
+
+pub fn client(expected: Option<CertFingerprint>) -> (Client, Arc<Mutex<Option<CertFingerprint>>>) {
+    let (config, seen) = tls_config(expected, &[b"h2", b"http/1.1"]);
     let client = Client::builder()
         .tls_backend_preconfigured(config)
         .timeout(Duration::from_secs(30))

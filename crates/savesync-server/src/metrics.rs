@@ -170,6 +170,18 @@ pub async fn render(state: &AppState) -> ApiResult<String> {
         load(&counters.conflicts),
     );
     metric(
+        "savesync_uploads_opened_total",
+        "counter",
+        "Envois par morceaux commencés depuis le démarrage.",
+        load(&counters.uploads_opened),
+    );
+    metric(
+        "savesync_uploads_open",
+        "gauge",
+        "Envois par morceaux en cours.",
+        state.uploads.len().to_string(),
+    );
+    metric(
         "savesync_event_clients",
         "gauge",
         "Clients connectés au flux d'événements.",

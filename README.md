@@ -48,6 +48,9 @@ installation. Il fonctionne dans un conteneur Docker (amd64 et arm64), avec Unra
   (dossier `winRegistry` du ZIP), lisible et importable par l'Éditeur du Registre. Le serveur n'accepte que des clés
   sous `HKEY_CURRENT_USER\Software` et refuse celles qui lancent des programmes ou règlent Windows. Il annonce cette
   prise en charge : une app ne lui envoie le registre que s'il la propose.
+- **Envoi reprenable** : un gros fichier (32 Mo et plus) part en morceaux. Après une coupure du Wi-Fi, une mise en
+  veille ou un redémarrage de l'app, l'envoi reprend là où il s'était arrêté. Le fichier n'est gardé qu'une fois
+  complet et son empreinte vérifiée ; un envoi abandonné depuis 24 heures est effacé.
 - **Journal des actions** : connexions, appareils autorisés ou retirés, suppressions, restaurations, réglages.
 - **Métriques Prometheus** (`/metrics`), désactivées par défaut.
 - **Garde-fous** contre la perte de données (voir plus bas).
@@ -76,6 +79,18 @@ docker compose logs savesync
 ```
 
 Les dossiers montés doivent être accessibles en écriture par l'UID 99 / GID 100.
+
+### Vérifier l'image
+
+Les images publiées après la 0.2.0-beta.2 sont signées sans clé avec [cosign](https://docs.sigstore.dev/) : la
+signature prouve qu'elles ont été construites par le workflow de publication de ce dépôt, à partir d'un tag de version.
+Pour le vérifier (cosign 3.1 ou plus récent ; remplacez `latest` par le tag que vous utilisez) :
+
+```bash
+cosign verify ghcr.io/corrosive35/savesync-server:latest \
+  --certificate-identity-regexp '^https://github\.com/Corrosive35/SaveSync-Server/\.github/workflows/release\.yml@refs/tags/v' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
 
 ## Premier démarrage
 
@@ -127,7 +142,7 @@ docker exec savesync /usr/local/bin/savesync-server reset-admin-key
 | `SAVESYNC_TLS_CERT`, `SAVESYNC_TLS_KEY` | — | Certificat et clé PEM à utiliser à la place du certificat auto-signé |
 | `SAVESYNC_KEEP_LAST` | `20` | Versions gardées par jeu au premier démarrage (ensuite : réglage de l'interface web) |
 | `SAVESYNC_MIN_FREE_MB` | `1024` | Espace libre minimal sur le disque des données |
-| `SAVESYNC_MAX_FILE_MB` | `16384` | Taille maximale d'un fichier envoyé |
+| `SAVESYNC_MAX_FILE_MB` | `16384` | Taille maximale d'un fichier envoyé (d'un bloc ou en morceaux) |
 | `SAVESYNC_GC_INTERVAL_HOURS` | `24` | Intervalle du ménage et de la copie de la base |
 | `SAVESYNC_GC_GRACE_HOURS` | `24` | Âge minimal d'un fichier inutilisé avant sa suppression |
 | `SAVESYNC_METRICS_TOKEN` | — | Active `/metrics` (Prometheus), protégé par ce jeton (16 caractères au moins) |
@@ -240,7 +255,8 @@ SAVESYNC_DATA_DIR=./data SAVESYNC_ALLOW_UNMOUNTED=1 cargo run -p savesync-server
 
 Publier une version : poussez un tag `vX.Y.Z` égal à la version de `Cargo.toml`. L'image amd64 + arm64 est alors
 construite et publiée sur `ghcr.io/corrosive35/savesync-server` (`X.Y.Z`, `X.Y` et `latest`) ; un tag de préversion
-(`vX.Y.Z-beta.N`) publie `X.Y.Z-beta.N` et `beta`, sans toucher à `latest`.
+(`vX.Y.Z-beta.N`) publie `X.Y.Z-beta.N` et `beta`, sans toucher à `latest`. L'image est ensuite signée avec cosign
+(identité du workflow, sans clé à garder).
 
 ## Licence
 

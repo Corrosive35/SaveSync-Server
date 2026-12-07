@@ -235,6 +235,17 @@ fn check_disk(state: &AppState) {
     }
 }
 
+/// Seulement en mémoire et dans `tmp/` : rien n'est écrit quand aucune session n'a expiré.
+pub async fn expire_uploads(state: &AppState, now: UnixMillis) -> usize {
+    let expired = state.uploads.expire(now);
+    let count = expired.len();
+    if count > 0 {
+        let _ = tokio::task::spawn_blocking(move || drop(expired)).await;
+        tracing::info!("{count} envoi(s) abandonné(s) depuis plus de 24 h : fichiers partiels supprimés");
+    }
+    count
+}
+
 async fn cleanup(state: &AppState) -> ApiResult<()> {
     state
         .db
@@ -269,6 +280,7 @@ pub async fn run(state: AppState, mut shutdown: watch::Receiver<bool>) {
                 if let Err(e) = cleanup(&state).await {
                     tracing::warn!("nettoyage : {e:?}");
                 }
+                expire_uploads(&state, UnixMillis::now()).await;
                 check_disk(&state);
                 if let Err(e) = check_silent_devices(&state, UnixMillis::now()).await {
                     tracing::warn!("appareils muets : {e:?}");

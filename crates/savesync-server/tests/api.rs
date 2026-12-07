@@ -4,7 +4,7 @@ use std::io::Read;
 use std::time::Duration;
 
 use bytes::Bytes;
-use common::{ADMIN_KEY, TestServer, client, count_files, entry};
+use common::{ADMIN_KEY, TestServer, client, count_files, entry, tls_config};
 use reqwest::{Method, StatusCode, header};
 use savesync_core::Sha256;
 use savesync_core::api::{
@@ -15,6 +15,7 @@ use savesync_core::api::{
 use savesync_core::pairing::{PairingNonce, VerificationCode};
 use savesync_core::snapshot::{SnapshotManifest, SnapshotReason};
 use serde_json::json;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 async fn error_code(response: reqwest::Response) -> ErrorCode {
     response.json::<ErrorBody>().await.unwrap().code
@@ -62,6 +63,49 @@ async fn info_healthz_and_web_ui() {
     let unknown = server.client.get(server.url("/api/v1/nope")).send().await.unwrap();
     assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
     assert_eq!(error_code(unknown).await, ErrorCode::NotFound);
+    server.stop().await;
+}
+
+async fn tls_stream(server: &TestServer, alpn: &[u8]) -> tokio_rustls::client::TlsStream<tokio::net::TcpStream> {
+    let (config, _) = tls_config(Some(server.fingerprint()), &[alpn]);
+    let tcp = tokio::net::TcpStream::connect(server.server.as_ref().unwrap().local_addr)
+        .await
+        .unwrap();
+    tokio_rustls::TlsConnector::from(std::sync::Arc::new(config))
+        .connect("localhost".try_into().unwrap(), tcp)
+        .await
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn slow_or_silent_http1_clients_are_disconnected() {
+    let server = TestServer::start_with(|config| config.header_read_timeout = Duration::from_millis(300)).await;
+
+    let mut quick = tls_stream(&server, b"http/1.1").await;
+    quick
+        .write_all(b"GET /healthz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+        .await
+        .unwrap();
+    let mut response = Vec::new();
+    let _ = quick.read_to_end(&mut response).await;
+    assert!(
+        response.starts_with(b"HTTP/1.1 200"),
+        "{}",
+        String::from_utf8_lossy(&response)
+    );
+
+    let mut slow = tls_stream(&server, b"http/1.1").await;
+    slow.write_all(b"GET /healthz HTTP/1.1\r\nHost: loc").await.unwrap();
+    let mut silent = tls_stream(&server, b"http/1.1").await;
+    for (name, stream) in [("en-têtes incomplets", &mut slow), ("rien envoyé", &mut silent)] {
+        let mut rest = Vec::new();
+        let closed = tokio::time::timeout(Duration::from_secs(5), stream.read_to_end(&mut rest)).await;
+        assert!(closed.is_ok(), "connexion gardée ouverte : {name}");
+        assert!(rest.is_empty(), "{name}");
+    }
+
+    let health = server.client.get(server.url("/healthz")).send().await.unwrap();
+    assert_eq!(health.status(), StatusCode::OK, "HTTP/2 servi normalement");
     server.stop().await;
 }
 

@@ -45,6 +45,7 @@ uuid_id!(
     PairingRequestId,
     new_v4
 );
+uuid_id!(UploadId, new_v4);
 
 #[cfg(test)]
 mod tests {
@@ -64,6 +65,7 @@ mod tests {
     fn snapshot_ids_are_v7_and_others_v4() {
         assert_eq!(SnapshotId::generate().as_uuid().get_version_num(), 7);
         assert_eq!(PairingRequestId::generate().as_uuid().get_version_num(), 4);
+        assert_eq!(UploadId::generate().as_uuid().get_version_num(), 4);
     }
 
     #[test]

@@ -19,6 +19,8 @@ uuid.workspace = true
 axum = { version = "0.8.9", default-features = false, features = ["http1", "http2", "json", "query", "tokio", "tracing"] }
 bytes = "1.12"
 fs4 = "1.1"
+hyper = { version = "1.13", features = ["http1", "http2", "server"] }
+hyper-util = { version = "0.1.21", features = ["http1", "http2", "server", "server-graceful", "tokio"] }
 mdns-sd = "0.22"
 rcgen = { version = "0.14.10", default-features = false, features = ["crypto", "pem", "ring"] }
 # Notifications sortantes seulement ; certificats racines embarqués (l'image n'a pas de magasin système).
@@ -28,6 +30,7 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "net", "fs", "signal", "sync", "time", "io-util"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12", "logging"] }
 tokio-stream = "0.1.19"
+tower = { version = "0.5.3", default-features = false }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
 webpki-root-certs = "1.0.12"
