@@ -13,6 +13,9 @@ pub const MAX_KEEP_LAST: u32 = 1000;
 pub const MAX_KEEP_DAILY: u32 = 366;
 pub const MAX_KEEP_WEEKLY: u32 = 520;
 
+pub const PRE_RESTORE_KEEP_DAYS: i64 = 365;
+pub const PRE_RESTORE_KEEP_PER_DEVICE: usize = 10;
+
 const DAY_MS: i64 = 86_400_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -40,9 +43,14 @@ pub struct Version {
     pub pinned: bool,
     pub conflict: bool,
     pub conflict_with: Option<String>,
+    pub pre_restore: bool,
+    pub device_id: String,
 }
 
 /// Jours UTC ; semaines du lundi au dimanche. Une date future (horloge reculée) compte pour aujourd'hui.
+/// Les fichiers mis de côté (`pre_restore`) survivent un an quelle que soit la politique : la copie locale de
+/// l'appareil peut disparaître avec lui, le serveur garde alors le seul exemplaire. Limitées aux plus récentes
+/// de chaque appareil : une rafale de mises de côté ne doit pas pouvoir remplir le disque pour un an.
 pub fn victims(
     versions: &[Version],
     head: Option<&str>,
@@ -64,9 +72,17 @@ pub fn victims(
     );
     let mut daily: BTreeMap<i64, &Version> = BTreeMap::new();
     let mut weekly: BTreeMap<i64, &Version> = BTreeMap::new();
+    let mut set_aside_per_device: HashMap<&str, usize> = HashMap::new();
     for version in &by_seq {
         if version.pinned {
             keep.insert(&version.id);
+        }
+        if version.pre_restore {
+            let count = set_aside_per_device.entry(&version.device_id).or_default();
+            *count += 1;
+            if *count <= PRE_RESTORE_KEEP_PER_DEVICE && now.0 - version.created_at_ms < PRE_RESTORE_KEEP_DAYS * DAY_MS {
+                keep.insert(&version.id);
+            }
         }
         if needs_review && version.conflict {
             keep.insert(&version.id);
@@ -147,7 +163,7 @@ fn apply_with(conn: &Connection, game_id: i64, now: UnixMillis, trash_recent: bo
     }
     let versions = {
         let mut statement = conn.prepare_cached(
-            "SELECT id, seq, created_at_ms, pinned, reason, conflict_with FROM snapshots \
+            "SELECT id, seq, created_at_ms, pinned, reason, conflict_with, device_id FROM snapshots \
              WHERE game_id = ?1 AND deleted_at_ms IS NULL",
         )?;
         statement
@@ -160,6 +176,8 @@ fn apply_with(conn: &Connection, game_id: i64, now: UnixMillis, trash_recent: bo
                     pinned: row.get(3)?,
                     conflict: reason == "conflict",
                     conflict_with: row.get(5)?,
+                    pre_restore: reason == "pre_restore",
+                    device_id: row.get(6)?,
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?
@@ -227,6 +245,8 @@ mod tests {
             pinned: false,
             conflict: false,
             conflict_with: None,
+            pre_restore: false,
+            device_id: "pc".into(),
         }
     }
 
@@ -347,6 +367,48 @@ mod tests {
             kept(&versions, Some("v6"), false, none),
             vec![2, 6],
             "« À vérifier » levé : conflits ordinaires"
+        );
+    }
+
+    #[test]
+    fn set_aside_files_outlive_the_ordinary_policy_for_a_year() {
+        let day = 24 * HOUR;
+        let set_aside_at = NOW - 40 * day;
+        let mut versions = vec![v(1, set_aside_at - HOUR), v(2, set_aside_at), v(3, set_aside_at + HOUR)];
+        versions[1].pre_restore = true;
+        versions.extend((4..=30).map(|s| v(s, set_aside_at + (s as i64 - 3) * day)));
+        for policy in [Policy::default(), policy(1, 0, 0)] {
+            let kept = kept(&versions, Some("v30"), false, policy);
+            assert!(kept.contains(&2), "mise de côté perdue avec {policy:?}");
+            assert!(!kept.contains(&1) && !kept.contains(&3), "{policy:?}");
+        }
+
+        let at = |age_days: i64| {
+            let mut versions = versions.clone();
+            versions[1].created_at_ms = NOW - age_days * day;
+            kept(&versions, Some("v30"), false, policy(1, 0, 0)).contains(&2)
+        };
+        assert!(at(PRE_RESTORE_KEEP_DAYS - 1));
+        assert!(
+            !at(PRE_RESTORE_KEEP_DAYS),
+            "au-delà d'un an, la règle ordinaire reprend"
+        );
+        assert!(at(-3), "date future : gardée");
+    }
+
+    #[test]
+    fn only_the_latest_set_asides_of_each_device_get_the_year() {
+        let day = 24 * HOUR;
+        let mut versions: Vec<Version> = (1..=16).map(|s| v(s, NOW - (40 - s as i64) * day)).collect();
+        for version in &mut versions[..14] {
+            version.pre_restore = true;
+            version.device_id = "deck".into();
+        }
+        versions[0].device_id = "pc".into();
+        assert_eq!(
+            kept(&versions, Some("v16"), false, policy(1, 0, 0)),
+            vec![1, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 16],
+            "10 par appareil, les plus récentes ; le PC garde la sienne"
         );
     }
 

@@ -26,6 +26,7 @@ pub mod invite;
 pub mod logical_path;
 pub mod pairing;
 pub mod registry;
+pub mod save_location;
 pub mod snapshot;
 pub mod time;
 
@@ -33,5 +34,8 @@ pub use game_key::{GameKey, GameKeyError, slugify};
 pub use hash::{Sha256, Sha256Hasher};
 pub use ids::{DeviceId, PairingRequestId, ServerId, SnapshotId, UploadId};
 pub use logical_path::{LogicalPath, PathError, RootToken};
+pub use save_location::{
+    LocationSource, NewSaveLocation, PatternError, SaveLocation, SaveLocationKind, SavePattern, is_sensitive_path,
+};
 pub use snapshot::{Entry, ManifestError, SnapshotManifest, SnapshotReason};
 pub use time::UnixMillis;

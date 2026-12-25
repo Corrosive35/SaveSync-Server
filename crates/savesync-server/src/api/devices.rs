@@ -8,6 +8,7 @@ use super::parse_id;
 use crate::audit;
 use crate::auth::Principal;
 use crate::error::{ApiError, ApiResult};
+use crate::locations;
 use crate::repo;
 use crate::state::AppState;
 
@@ -40,18 +41,33 @@ pub async fn revoke(
                 })
                 .ok();
             let revoked = repo::revoke_device(&tx, principal.user_id(), &id)?;
+            let mut unconfirmed = 0;
             if revoked {
-                audit::record(&tx, principal.into(), "device_revoked", name.as_deref(), None)?;
+                unconfirmed = locations::forget_device(&tx, &id)?;
+                let detail = (unconfirmed > 0).then(|| {
+                    format!("{unconfirmed} emplacement(s) qu'il était seul à confirmer redeviennent à confirmer")
+                });
+                audit::record(
+                    &tx,
+                    principal.into(),
+                    "device_revoked",
+                    name.as_deref(),
+                    detail.as_deref(),
+                )?;
             }
             tx.commit()?;
-            Ok(revoked)
+            Ok((revoked, unconfirmed))
         })
         .await?;
+    let (revoked, unconfirmed) = revoked;
     if !revoked {
         return Err(ApiError::not_found("appareil inconnu ou déjà retiré"));
     }
     state.events.access_revoked();
     state.events.publish(savesync_core::api::ServerEvent::DevicesChanged);
+    if unconfirmed > 0 {
+        state.events.publish(savesync_core::api::ServerEvent::GamesChanged);
+    }
     tracing::info!("appareil {id} retiré");
     Ok(StatusCode::NO_CONTENT)
 }

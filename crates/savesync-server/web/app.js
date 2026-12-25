@@ -26,6 +26,7 @@ const ACTIONS = {
   notifications_changed: "Notifications modifiées",
   game_renamed: "Jeu renommé",
   game_retention: "Rétention d'un jeu modifiée",
+  game_locations: "Emplacements de sauvegarde modifiés",
   games_merged: "Jeux fusionnés",
   snapshot_unpinned: "Version désépinglée",
   integrity_check: "Contrôle d'intégrité",
@@ -35,6 +36,17 @@ const ACTIONS = {
   invitation_revoked: "Invitation révoquée",
   invitation_used: "Appareil relié par invitation",
   invitation_failed: "Essai d'invitation refusé",
+};
+const LOCATION_KINDS = {
+  save: "Sauvegarde",
+  device_local: "Propre à chaque appareil",
+  ignore: "Ignoré",
+};
+const LOCATION_SOURCES = {
+  manifest: "base de jeux",
+  steam_cloud: "Steam Cloud",
+  user: "choisi sur un appareil",
+  learned: "appris",
 };
 const CHANGES = { added: "Ajouté", modified: "Modifié", removed: "Supprimé" };
 const PROBLEMS = {
@@ -483,9 +495,10 @@ function renderGames() {
 }
 
 async function openGame(key, keepDiff) {
-  const [game, list] = await Promise.all([
+  const [game, list, stored] = await Promise.all([
     api("GET", gamePath(key)),
     api("GET", `${gamePath(key)}/snapshots?limit=50`),
+    api("GET", `${adminGamePath(key)}/locations`),
   ]);
   if (current && current.key !== game.key) keepDiff = false;
   current = game;
@@ -499,8 +512,45 @@ async function openGame(key, keepDiff) {
   $("rename-form").hidden = true;
   $("merge-form").hidden = true;
   if (!keepDiff) $("diff").hidden = true;
+  renderLocations(game, stored.locations);
   renderVersions(false);
   fillCompare();
+}
+
+const LOCATION_HIDDEN = {
+  sensitive: "refusé (fichiers sensibles), jamais envoyé aux appareils",
+  invalid: "illisible par ce serveur, jamais envoyé aux appareils",
+  unknown: "type inconnu de ce serveur, jamais envoyé aux appareils",
+};
+
+function renderLocations(game, locations) {
+  $("locations-block").hidden = locations.length === 0;
+  $("locations").replaceChildren(...locations.map((location) => {
+    const details = [
+      LOCATION_KINDS[location.kind] || "Autre",
+      LOCATION_SOURCES[location.source] || "origine inconnue",
+      location.hidden ? LOCATION_HIDDEN[location.hidden] : null,
+      location.confirmed || location.hidden ? null : "à confirmer",
+      `ajouté ${ago(location.added_at_ms)}`,
+    ].filter(Boolean).join(" · ");
+    return el("li", {},
+      el("div", { className: "grow" },
+        el("code", { text: location.pattern }),
+        el("div", { className: "muted small", text: details })),
+      button("Retirer", () => removeLocation(game, location)));
+  }));
+}
+
+async function removeLocation(game, location) {
+  if (!confirm(`Retirer l'emplacement ${location.pattern} de « ${game.name} » ? Les versions déjà gardées ne ` +
+    "changent pas.")) return;
+  try {
+    await api("PATCH", gamePath(game.key), { remove_save_locations: [location.pattern] });
+    toast("Emplacement retiré.");
+  } catch (e) {
+    fail(e);
+  }
+  openGame(game.key, true).catch(fail);
 }
 
 function renderVersions(append) {

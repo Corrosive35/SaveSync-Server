@@ -7,7 +7,7 @@ use rusqlite::{Connection, params};
 use savesync_core::ids::{DeviceId, SnapshotId};
 use savesync_core::snapshot::SnapshotManifest;
 use savesync_core::time::UnixMillis;
-use savesync_core::{GameKey, Sha256, Sha256Hasher};
+use savesync_core::{GameKey, SaveLocation, Sha256, Sha256Hasher};
 use serde::{Deserialize, Serialize};
 use zip::write::SimpleFileOptions;
 
@@ -16,6 +16,7 @@ use crate::audit::{self, Actor};
 use crate::blobs::{BlobStore, StoredBlob};
 use crate::config::Config;
 use crate::db::{DEFAULT_USER_ID, Db};
+use crate::locations;
 use crate::repo::{self, immediate, parse_col, to_i64, to_u64};
 use crate::retention::{self, Policy};
 
@@ -60,6 +61,12 @@ pub struct ArchivedGame {
     pub head: Option<SnapshotId>,
     pub next_seq: u64,
     pub snapshots: Vec<ArchivedSnapshot>,
+    #[serde(
+        default,
+        deserialize_with = "savesync_core::save_location::lenient_locations",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub save_locations: Vec<SaveLocation>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -149,6 +156,7 @@ pub fn collect_index(conn: &Connection, server_name: &str) -> rusqlite::Result<A
                 head: head.and_then(|h| h.parse().ok()),
                 next_seq: to_u64(next_seq),
                 snapshots,
+                save_locations: locations::list(&tx, id)?,
             });
         }
     }
@@ -569,6 +577,9 @@ fn fill(
                 "INSERT OR IGNORE INTO game_aliases (user_id, alias, game_id) VALUES (?1, ?2, ?3)",
                 params![DEFAULT_USER_ID, alias.to_string(), game_id],
             )?;
+        }
+        for location in &game.save_locations {
+            locations::insert_archived(tx, game_id, location)?;
         }
         for snapshot in kept {
             let verified = &manifests[&snapshot.id];

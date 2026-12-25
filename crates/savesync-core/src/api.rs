@@ -4,6 +4,7 @@ use crate::game_key::GameKey;
 use crate::hash::Sha256;
 use crate::ids::{DeviceId, PairingRequestId, ServerId, SnapshotId, UploadId};
 use crate::pairing::{CertFingerprint, DeviceToken, PairingNonce, VerificationCode};
+use crate::save_location::{NewSaveLocation, SaveLocation, SavePattern};
 use crate::snapshot::{Entry, SnapshotManifest, SnapshotReason};
 use crate::time::UnixMillis;
 
@@ -134,6 +135,7 @@ pub enum ServerFeature {
     WinRegistry,
     Invitations,
     ResumableUploads,
+    SaveLocations,
     #[serde(other)]
     Unknown,
 }
@@ -254,6 +256,12 @@ pub struct GameSummary {
     #[serde(default)]
     pub needs_review: bool,
     pub keep_last: u32,
+    #[serde(
+        default,
+        deserialize_with = "crate::save_location::lenient_locations",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub save_locations: Vec<SaveLocation>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -271,6 +279,12 @@ pub struct UpdateGameRequest {
     pub keep_last: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub needs_review: Option<bool>,
+    /// Appliqués après les retraits, dans la même transaction : retirer puis ajouter un motif le remplace. Sinon, un
+    /// motif déjà présent n'est jamais « déconfirmé » par un ajout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub add_save_locations: Option<Vec<NewSaveLocation>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remove_save_locations: Option<Vec<SavePattern>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -430,6 +444,7 @@ pub enum ErrorCode {
     RateLimited,
     Internal,
     UploadOffsetMismatch,
+    TooManyLocations,
     #[serde(other)]
     Unknown,
 }
@@ -441,7 +456,7 @@ impl ErrorCode {
             Self::Unauthorized => 401,
             Self::Forbidden | Self::PairingRejected => 403,
             Self::NotFound => 404,
-            Self::HeadMoved | Self::AliasInUse | Self::UploadOffsetMismatch => 409,
+            Self::HeadMoved | Self::AliasInUse | Self::UploadOffsetMismatch | Self::TooManyLocations => 409,
             Self::PairingExpired => 410,
             Self::PayloadTooLarge => 413,
             Self::InvalidPath | Self::InvalidManifest | Self::MissingBlobs | Self::HashMismatch => 422,
@@ -728,13 +743,85 @@ mod tests {
             snapshot_count: 2,
             needs_review: false,
             keep_last: DEFAULT_KEEP_LAST,
+            save_locations: Vec::new(),
         };
-        round_trip(&GameList { games: vec![game] });
+        let json = round_trip(&GameList { games: vec![game] });
+        assert!(json["games"][0].get("save_locations").is_none());
         let update = UpdateGameRequest {
             keep_last: Some(5),
             ..Default::default()
         };
         assert_eq!(round_trip(&update), serde_json::json!({ "keep_last": 5 }));
+    }
+
+    #[test]
+    fn save_locations_shapes() {
+        use crate::save_location::{LocationSource, SaveLocationKind};
+
+        let location = SaveLocation {
+            pattern: SavePattern::parse("<winAppData>/Geoplanetical/saves/*.gsav").unwrap(),
+            kind: SaveLocationKind::Save,
+            source: LocationSource::SteamCloud,
+            confirmed: true,
+            added_by: None,
+            added_at_ms: UnixMillis(7),
+        };
+        let game = GameSummary {
+            key: "steam:1".parse().unwrap(),
+            name: "Geoplanetical".into(),
+            aliases: Vec::new(),
+            head: None,
+            snapshot_count: 1,
+            needs_review: false,
+            keep_last: DEFAULT_KEEP_LAST,
+            save_locations: vec![location.clone()],
+        };
+        let mut json = round_trip(&game);
+        assert_eq!(json["save_locations"][0]["kind"], "save");
+
+        json["save_locations"] = serde_json::json!([
+            { "pattern": "<winRegistry>/HKEY_CURRENT_USER/Software/Jeu.reg", "kind": "save", "source": "user",
+              "confirmed": true, "added_at_ms": 1 },
+            "illisible",
+            json["save_locations"][0].clone(),
+            { "pattern": "<home>/Jeu/x", "kind": "mirror", "source": "ai", "added_at_ms": 2, "extra": 1 }
+        ]);
+        let tolerant: GameSummary = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(tolerant.save_locations.len(), 2);
+        assert_eq!(tolerant.save_locations[0], location);
+        assert_eq!(tolerant.save_locations[1].kind, SaveLocationKind::Unknown);
+
+        json["save_locations"] = serde_json::Value::Null;
+        let null: GameSummary = serde_json::from_value(json.clone()).unwrap();
+        assert!(null.save_locations.is_empty());
+        json.as_object_mut().unwrap().remove("save_locations");
+        let from_v14: GameSummary = serde_json::from_value(json).unwrap();
+        assert!(from_v14.save_locations.is_empty());
+
+        let update = UpdateGameRequest {
+            add_save_locations: Some(vec![NewSaveLocation {
+                pattern: location.pattern.clone(),
+                kind: SaveLocationKind::Save,
+                source: LocationSource::SteamCloud,
+                confirmed: true,
+            }]),
+            remove_save_locations: Some(vec![SavePattern::parse("<winAppData>/Geoplanetical/*.sav").unwrap()]),
+            ..Default::default()
+        };
+        assert_eq!(
+            round_trip(&update),
+            serde_json::json!({
+                "add_save_locations": [{ "pattern": "<winAppData>/Geoplanetical/saves/*.gsav", "kind": "save",
+                                         "source": "steam_cloud", "confirmed": true }],
+                "remove_save_locations": ["<winAppData>/Geoplanetical/*.sav"]
+            })
+        );
+        assert!(serde_json::from_str::<UpdateGameRequest>(r#"{"remove_save_locations":["<home>/**"]}"#).is_err());
+
+        let feature: ServerFeature = serde_json::from_str("\"save_locations\"").unwrap();
+        assert_eq!(feature, ServerFeature::SaveLocations);
+        let code: ErrorCode = serde_json::from_str("\"too_many_locations\"").unwrap();
+        assert_eq!(code.http_status(), 409);
     }
 
     #[test]

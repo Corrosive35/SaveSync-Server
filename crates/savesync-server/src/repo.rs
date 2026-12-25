@@ -19,6 +19,7 @@ use crate::auth::Principal;
 use crate::blobs::{BlobStore, BlobWriteError, StoredBlob};
 use crate::db::{self, meta_keys};
 use crate::error::{ApiError, ApiResult};
+use crate::locations::{self, LocationChanges};
 use crate::retention;
 
 pub(crate) fn parse_col<T>(row: &Row<'_>, index: usize) -> rusqlite::Result<T>
@@ -165,6 +166,7 @@ pub fn game_summary(conn: &Connection, game: &GameRow) -> rusqlite::Result<GameS
             Some(n) => n,
             None => default_keep_last(conn)?,
         },
+        save_locations: locations::list(conn, game.id)?,
     })
 }
 
@@ -199,7 +201,8 @@ pub fn update_game(
     game: &GameRow,
     principal: Principal,
     update: UpdateGameRequest,
-) -> ApiResult<GameSummary> {
+    remove_locations: &[String],
+) -> ApiResult<(GameSummary, LocationChanges)> {
     let user_id = principal.user_id();
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let now = UnixMillis::now().0;
@@ -269,6 +272,26 @@ pub fn update_game(
             params![needs_review, now, game.id],
         )?;
     }
+    let add = update.add_save_locations.unwrap_or_default();
+    let mut remove = remove_locations.to_vec();
+    remove.extend(
+        update
+            .remove_save_locations
+            .into_iter()
+            .flatten()
+            .map(|p| p.as_str().to_owned()),
+    );
+    let added_by = match principal {
+        Principal::Device(device) => Some(device.id),
+        Principal::Admin => None,
+    };
+    let changes = locations::apply(&tx, game.id, &add, &remove, added_by, UnixMillis(now))?;
+    if changes.any() {
+        tx.execute(
+            "UPDATE games SET updated_at_ms = ?1 WHERE id = ?2",
+            params![now, game.id],
+        )?;
+    }
     let updated = tx.query_row(
         &format!("SELECT {GAME_COLUMNS} FROM games g WHERE g.id = ?1"),
         [game.id],
@@ -276,7 +299,7 @@ pub fn update_game(
     )?;
     let summary = game_summary(&tx, &updated)?;
     tx.commit()?;
-    Ok(summary)
+    Ok((summary, changes))
 }
 
 pub(crate) const SNAPSHOT_COLUMNS: &str = "s.id, s.seq, s.parent, s.device_id, d.name, s.created_at_ms, s.captured_at_ms, \

@@ -90,6 +90,7 @@ pub fn router(state: AppState) -> Router {
         .route(manage::GAME, delete(manage::delete_game))
         .route(manage::GAME_SNAPSHOT, delete(manage::delete_snapshot))
         .route(manage::GAME_MERGE, post(manage::merge_game))
+        .route(manage::GAME_LOCATIONS, get(manage::game_locations))
         .route(manage::AUDIT, get(manage::audit_list))
         .route(
             manage::NOTIFICATIONS,

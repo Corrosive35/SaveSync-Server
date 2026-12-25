@@ -22,6 +22,7 @@ use crate::auth::AdminOnly;
 use crate::db::DEFAULT_USER_ID;
 use crate::error::{ApiError, ApiResult};
 use crate::integrity;
+use crate::locations;
 use crate::notify::{self, Delivery, SettingsUpdate, SettingsView};
 use crate::repo::{self, immediate};
 use crate::state::AppState;
@@ -35,6 +36,7 @@ pub const TRASH_SNAPSHOT_RESTORE: &str = "/admin/api/trash/snapshots/{snapshot_i
 pub const GAME: &str = "/admin/api/games/{key}";
 pub const GAME_SNAPSHOT: &str = "/admin/api/games/{key}/snapshots/{snapshot_id}";
 pub const GAME_MERGE: &str = "/admin/api/games/{key}/merge";
+pub const GAME_LOCATIONS: &str = "/admin/api/games/{key}/locations";
 pub const AUDIT: &str = "/admin/api/audit";
 pub const NOTIFICATIONS: &str = "/admin/api/notifications";
 pub const NOTIFICATIONS_TEST: &str = "/admin/api/notifications/test";
@@ -231,6 +233,28 @@ pub async fn merge_game(
         .await?;
     state.events.publish(ServerEvent::GamesChanged);
     Ok(Json(summary))
+}
+
+#[derive(Debug, Serialize)]
+pub struct StoredLocations {
+    pub locations: Vec<locations::StoredLocation>,
+}
+
+/// Toutes les lignes, y compris celles jamais servies aux appareils (motif refusé, type inconnu), pour les retirer.
+pub async fn game_locations(
+    State(state): State<AppState>,
+    _admin: AdminOnly,
+    Path(key): Path<String>,
+) -> ApiResult<Json<StoredLocations>> {
+    let key = parse_game_key(&key)?;
+    let locations = state
+        .db
+        .call(move |conn| {
+            let game = repo::require_game(conn, DEFAULT_USER_ID, &key)?;
+            Ok(locations::list_stored(conn, game.id)?)
+        })
+        .await?;
+    Ok(Json(StoredLocations { locations }))
 }
 
 #[derive(Debug, Default, Deserialize)]

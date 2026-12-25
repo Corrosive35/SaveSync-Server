@@ -30,12 +30,19 @@ It runs in a Docker container (amd64 and arm64), with Unraid as the main target.
 - **HTTPS out of the box**: a self-signed certificate is created on first start (or bring your own).
 - **Tiered retention**: the last 20 versions of each game, plus one per day over 7 days and one per week over 8 weeks
   (adjustable). The current version, pinned versions and both playthroughs of a game "To check" are never deleted.
+  The last ten set-asides of each device (files found before a restore) are kept for a year, whatever this
+  setting.
 - **Append-only devices**: a linked device uploads versions, pins and labels them, but cannot delete anything. Only
   the web interface deletes, and everything first goes to a **30-day trash**, restorable. Ransomware on a PC
   therefore cannot wipe the history.
 - **Web interface** (in French): status and disk usage, devices, history of each game, **differences between two
   versions** (added, modified, removed files), ZIP download, rename a game, **merge** two games (a non-Steam game seen
   under two names), trash, action log, settings.
+- **Shared save locations**: the save folders found by one device are stored per game on the server and offered to
+  the other devices, which then compare the same files. The server refuses locations that are too broad or
+  sensitive (hidden files of the home folder, autostart, SSH keys, browser profiles, programs). The game page lists
+  them; you can remove one. When you remove a device, the locations that only it had confirmed go back to "to
+  confirm".
 - **Live events** (`/api/v1/events`): the web interface and the apps learn about a new version or a new device without
   polling the server.
 - **Notifications** through ntfy, Discord or Gotify: two different playthroughs, disk almost full, device silent for a
@@ -212,8 +219,9 @@ Static (musl) binary in an empty image, running as `99:100`, with a built-in hea
   file without SaveSync: `zstd -dc <file> | sha256sum`.
 - Retention: the last N versions of each game (20 by default), plus the most recent one of each day (7 days) and of
   each week (8 weeks, Monday to Sunday, UTC). The current version, pinned versions and, while the game is "To check",
-  both conflicting playthroughs are never deleted. A version less than a day old dropped after an upload goes to the
-  trash (a burst of uploads cannot wipe out the day); otherwise retention deletes directly.
+  both conflicting playthroughs are never deleted. The last ten `pre_restore` versions of each device (files set
+  aside before a restore) are kept for 365 days, whatever the rule. A version less than a day old dropped after an
+  upload goes to the trash (a burst of uploads cannot wipe out the day); otherwise retention deletes directly.
 
 ## Development
 

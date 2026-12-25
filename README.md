@@ -30,13 +30,19 @@ installation. Il fonctionne dans un conteneur Docker (amd64 et arm64), avec Unra
 - **HTTPS dès l'installation** : certificat auto-signé créé au premier démarrage (ou le vôtre).
 - **Rétention par paliers** : les 20 dernières versions de chaque jeu, plus une par jour sur 7 jours et une par
   semaine sur 8 semaines (réglable). La version actuelle, les versions épinglées et les deux parties d'un jeu
-  « À vérifier » ne sont jamais supprimées.
+  « À vérifier » ne sont jamais supprimées. Les dix dernières mises de côté de chaque appareil (fichiers trouvés
+  avant une restauration) sont gardées un an, quel que soit ce réglage.
 - **Appareils en ajout seul** : un appareil relié envoie des versions, les épingle et les étiquette, mais ne peut rien
   supprimer. Seule l'interface web supprime, et tout passe d'abord par une **corbeille de 30 jours**, restaurable.
   Un rançongiciel sur un PC ne peut donc pas effacer l'historique.
 - **Interface web** en français : état et espace utilisé, appareils, historique de chaque jeu, **différences entre deux
   versions** (fichiers ajoutés, modifiés, supprimés), téléchargement en ZIP, renommer un jeu, **fusionner** deux jeux
   (un jeu non-Steam vu sous deux noms), corbeille, journal des actions, réglages.
+- **Emplacements partagés** : les dossiers de sauvegarde trouvés par un appareil sont mémorisés par jeu sur le serveur
+  et proposés aux autres appareils, qui comparent ainsi les mêmes fichiers. Le serveur refuse les emplacements trop
+  larges ou sensibles (fichiers cachés du dossier personnel, démarrage automatique, clés SSH, profils de navigateurs,
+  programmes). La fiche du jeu les liste ; vous pouvez en retirer un. Quand vous retirez un appareil, les
+  emplacements qu'il était seul à confirmer redeviennent « à confirmer ».
 - **Événements en direct** (`/api/v1/events`) : l'interface web et les apps sont prévenues d'une nouvelle version ou
   d'un nouvel appareil sans interroger le serveur en boucle.
 - **Notifications** par ntfy, Discord ou Gotify : deux parties différentes, disque presque plein, appareil muet depuis
@@ -218,9 +224,10 @@ Binaire statique (musl) dans une image vide, exécuté en `99:100`, avec un cont
   index. Vérifier un fichier sans SaveSync : `zstd -dc <fichier> | sha256sum`.
 - Rétention : les N dernières versions de chaque jeu (20 par défaut), plus la plus récente de chaque jour (7 jours) et
   de chaque semaine (8 semaines, du lundi au dimanche, en UTC). La version actuelle, les versions épinglées et, tant
-  que le jeu est « À vérifier », les deux parties en conflit ne sont jamais supprimées. Une version de moins d'un jour
-  écartée à la suite d'un envoi passe par la corbeille (une rafale d'envois ne peut pas effacer la journée) ; sinon,
-  la rétention supprime directement.
+  que le jeu est « À vérifier », les deux parties en conflit ne sont jamais supprimées. Les dix dernières versions
+  `pre_restore` de chaque appareil (fichiers mis de côté avant une restauration) sont gardées 365 jours, quelle que
+  soit la règle. Une version de moins d'un jour écartée à la suite d'un envoi passe par la corbeille (une rafale
+  d'envois ne peut pas effacer la journée) ; sinon, la rétention supprime directement.
 
 ## Développer
 

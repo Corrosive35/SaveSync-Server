@@ -7,6 +7,7 @@ use savesync_core::time::UnixMillis;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{ApiError, ApiResult};
+use crate::locations;
 use crate::repo::{self, GameRow, aliases_of, enum_from_text, immediate, parse_col, to_u64};
 
 pub const TRASH_DAYS: i64 = 30;
@@ -324,6 +325,7 @@ pub fn merge_games(
             target.id
         ],
     )?;
+    locations::merge_into(conn, source.id, target.id)?;
     conn.execute("DELETE FROM games WHERE id = ?1", [source.id])?;
     let source_key = alias_source_key.then(|| source.key.to_string());
     for alias in source_key.iter().chain(&source_aliases) {

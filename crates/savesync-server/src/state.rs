@@ -81,7 +81,11 @@ impl AppState {
     }
 
     pub fn server_info(&self) -> ServerInfo {
-        let mut features = vec![ServerFeature::WinRegistry, ServerFeature::Invitations];
+        let mut features = vec![
+            ServerFeature::WinRegistry,
+            ServerFeature::Invitations,
+            ServerFeature::SaveLocations,
+        ];
         if self.config.resumable_uploads {
             features.push(ServerFeature::ResumableUploads);
         }

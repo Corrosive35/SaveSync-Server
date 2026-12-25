@@ -621,6 +621,86 @@ async fn a_flood_of_versions_cannot_erase_the_day() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn set_aside_files_are_kept_a_year_whatever_the_policy() {
+    let server = TestServer::start().await;
+    let pc = server.pair("PC").await;
+    let deck = server.pair("Deck").await;
+    let key = "steam:940230";
+    // Sans paliers par jour ni par semaine : un passage de minuit UTC pendant le test ne change rien.
+    set_retention(
+        &server,
+        json!({ "default_keep_last": 20, "keep_daily": 0, "keep_weekly": 0 }),
+    )
+    .await;
+    let head = save(&server, &pc, key, None, SnapshotReason::Auto, &[("<home>/s", b"pc 1")]).await;
+    let set_aside = save(
+        &server,
+        &deck,
+        key,
+        None,
+        SnapshotReason::PreRestore,
+        &[("<home>/s", b"15 h hors ligne")],
+    )
+    .await;
+    assert_eq!(set_aside.head, head.head, "la tête ne bouge pas");
+    let mut parent = head.head;
+    for i in 0..25 {
+        let content = format!("partie {i}");
+        parent = save(
+            &server,
+            &deck,
+            key,
+            Some(parent),
+            SnapshotReason::Auto,
+            &[("<home>/s", content.as_bytes())],
+        )
+        .await
+        .head;
+    }
+    let survives = |list: &[SnapshotSummary]| list.iter().any(|s| s.id == set_aside.snapshot.id);
+    let list = snapshots(&server, key).await;
+    assert!(survives(&list), "mise de côté écartée par la rafale de parties");
+    assert!(
+        list.iter().all(|s| s.id != head.head),
+        "la règle ordinaire s'applique au reste"
+    );
+
+    let state = server.server.as_ref().unwrap().state.clone();
+    let apply_at = |days: i64| {
+        let state = state.clone();
+        async move {
+            let at = UnixMillis(UnixMillis::now().0 + days * 86_400_000);
+            state
+                .db
+                .call(move |conn| Ok(savesync_server::retention::apply_all(conn, at)?))
+                .await
+                .unwrap()
+        }
+    };
+    apply_at(364).await;
+    assert!(survives(&snapshots(&server, key).await));
+    json_of(server.admin(Method::POST, "/admin/api/gc").send().await.unwrap()).await;
+    let missing = json_of(
+        server
+            .device(&pc, Method::POST, "/api/v1/blobs/missing")
+            .json(&json!({ "blobs": [Sha256::digest(b"15 h hors ligne")] }))
+            .send()
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(
+        missing["missing"],
+        json!([]),
+        "contenu mis de côté épargné par le ménage"
+    );
+
+    assert_eq!(apply_at(366).await, 1);
+    assert!(!survives(&snapshots(&server, key).await));
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn differences_between_versions() {
     let server = TestServer::start().await;
     let pc = server.pair("PC").await;
@@ -1700,7 +1780,7 @@ async fn upgrades_a_v0_1_database() {
     {
         let conn = rusqlite::Connection::open(&db_path).unwrap();
         conn.execute_batch(
-            "DROP TABLE invitations; DROP INDEX snapshots_in_trash; DROP INDEX games_in_trash; DROP TABLE audit_log;
+            "DROP TABLE game_location_confirmations; DROP TABLE game_locations; DROP TABLE invitations; DROP INDEX snapshots_in_trash; DROP INDEX games_in_trash; DROP TABLE audit_log;
              ALTER TABLE snapshots DROP COLUMN pinned_by; ALTER TABLE snapshots DROP COLUMN conflict_with;
              ALTER TABLE snapshots DROP COLUMN deleted_at_ms; ALTER TABLE games DROP COLUMN deleted_at_ms;
              ALTER TABLE games DROP COLUMN trashed_key; ALTER TABLE games DROP COLUMN trashed_aliases;

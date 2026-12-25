@@ -207,6 +207,7 @@ button.link { border: none; background: none; color: var(--accent); padding: 4px
 .actions { display: flex; gap: 8px; }
 .actions.wrap { flex-wrap: wrap; }
 .list.compact > li { padding: 6px 0; }
+#locations code { overflow-wrap: anywhere; }
 
 .code {
   font: 600 22px/1.2 ui-monospace, "SF Mono", Consolas, monospace;

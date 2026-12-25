@@ -11,6 +11,7 @@ pub mod error;
 pub mod events;
 pub mod healthcheck;
 pub mod integrity;
+pub mod locations;
 pub mod maintenance;
 pub mod mdns;
 pub mod metrics;
