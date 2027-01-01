@@ -6,7 +6,7 @@ Self-hosted server for **SaveSync**. It receives the game saves sent by the
 [SaveSync](https://github.com/Corrosive35/SaveSync) app, keeps their versions and restores them on a fresh install.
 It runs in a Docker container (amd64 and arm64), with Unraid as the main target.
 
-> **Status: version 0.3.0, stable**, to use with the [SaveSync](https://github.com/Corrosive35/SaveSync) app of the same
+> **Status: version 0.3.1, stable**, to use with the [SaveSync](https://github.com/Corrosive35/SaveSync) app of the same
 > version. Image: `ghcr.io/corrosive35/savesync-server` (amd64, arm64). The `latest` tag is the stable version; `beta`
 > is for pre-releases.
 
